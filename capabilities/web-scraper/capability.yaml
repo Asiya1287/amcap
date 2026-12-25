@@ -1,0 +1,23 @@
+schema_version: 1
+id: web-scraper
+version: 0.1.0
+description: Describe what this capability does.
+permissions:
+  filesystem: []
+  network: []
+  secrets: []
+dependencies:
+  python_packages: []
+  capabilities: []
+skills: []
+tools:
+  - name: run
+    description: Replace with a concise tool description.
+    path: tools/web_scraper.py
+    entrypoint: web_scraper:run
+    input_schema:
+      type: object
+      properties: {}
+    output_schema:
+      type: object
+      properties: {}
