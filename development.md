@@ -34,11 +34,18 @@ amcap verify dist\hello-world.zip
 amcap show capabilities\hello-world
 amcap list-local
 amcap run-tool capabilities\hello-world run --arguments '{}'
+amcap trust dist\hello-world.zip
+amcap trust-platform
+amcap install dist\hello-world.zip
+amcap list
+amcap uninstall hello-world
 ```
 
 `capability init` writes a manifest, a Python tool, a test file, and a skill placeholder under `capabilities/<name>`. Names must start with a lowercase letter and contain lowercase letters, digits, and hyphens. It will not overwrite an existing directory.
 
-Until the registry service is implemented, `register`, `login`, `logout`, `publish`, `search`, `install`, `upgrade`, `rollback`, and `uninstall` report that registry commands are unavailable. The CLI has no actual local install lifecycle yet.
+`trust` approves the archive's SHA-256 for this OS user. `install` checks the digest and archive, then extracts it under the user's local AMCAP data directory. `list` and `uninstall` operate on that local store. These commands work with an archive already on disk. Registry download, `register`, `login`, `logout`, `publish`, `search`, `upgrade`, and `rollback` are not implemented yet.
+
+`trust-platform` stores one explicit opt-in in local runtime state. It means auto mode may accept new release digests for all capabilities from the single configured AMCAP platform without a per-digest prompt. `--revoke` disables this setting. The current CLI does not yet download or auto-install registry releases, and local `install` still requires digest approval.
 
 ## Current code layout
 

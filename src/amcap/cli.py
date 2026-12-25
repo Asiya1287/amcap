@@ -1,6 +1,7 @@
 """Initial AMCAP developer CLI."""
 
 import importlib.util
+import hashlib
 import json
 import re
 import subprocess
@@ -11,10 +12,15 @@ import typer
 
 from amcap.archive import ArchiveError, build_archive, inspect_archive
 from amcap.manifest import ManifestError, load_manifest
+from amcap.runtime import CapabilityManager, RuntimeErrorAMCAP
 
 app = typer.Typer(no_args_is_help=True, help="Build and validate AMCAP capabilities.")
 capabilities_app = typer.Typer(no_args_is_help=True, help="Manage local capability projects.")
 app.add_typer(capabilities_app, name="capability")
+
+
+def _manager(data_dir: Path | None) -> CapabilityManager:
+    return CapabilityManager(data_dir)
 
 
 @capabilities_app.command("init")
@@ -172,6 +178,82 @@ def run_tool(
     typer.echo(json.dumps(result, ensure_ascii=False))
 
 
+@app.command("trust")
+def trust_digest(
+    archive: Path = typer.Argument(..., exists=True, dir_okay=False),
+    sha256: str | None = typer.Option(None, "--sha256"),
+    data_dir: Path | None = typer.Option(None, "--data-dir", hidden=True),
+) -> None:
+    """Approve a verified release archive digest for this OS user."""
+    try:
+        inspect_archive(archive, sha256)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        _manager(data_dir).approve(digest)
+    except (ArchiveError, RuntimeErrorAMCAP, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Trusted sha256:{digest}")
+
+
+@app.command("trust-platform")
+def trust_platform(
+    revoke: bool = typer.Option(False, "--revoke", help="Remove this registry from the trusted list."),
+    data_dir: Path | None = typer.Option(None, "--data-dir", hidden=True),
+) -> None:
+    """Trust or revoke all capabilities published by the configured AMCAP platform."""
+    try:
+        manager = _manager(data_dir)
+        manager.trust_platform(enabled=not revoke)
+    except RuntimeErrorAMCAP as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo("Revoked trust for all AMCAP platform capabilities" if revoke else "Trusted all AMCAP platform capabilities")
+
+
+@app.command()
+def install(
+    archive: Path = typer.Argument(..., exists=True, dir_okay=False),
+    sha256: str | None = typer.Option(None, "--sha256"),
+    data_dir: Path | None = typer.Option(None, "--data-dir", hidden=True),
+) -> None:
+    """Install a locally available, previously trusted archive."""
+    try:
+        result = _manager(data_dir).install(archive, sha256)
+    except RuntimeErrorAMCAP as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Installed {result['id']}@{result['version']} sha256:{result['digest']}")
+
+
+@app.command("list")
+def list_installed(data_dir: Path | None = typer.Option(None, "--data-dir", hidden=True)) -> None:
+    """List locally installed capabilities."""
+    try:
+        entries = _manager(data_dir).list_installed()
+    except RuntimeErrorAMCAP as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    if not entries:
+        typer.echo("No installed capabilities")
+        return
+    for entry in entries:
+        typer.echo(f"{entry['id']}@{entry['version']}  sha256:{entry['digest']}")
+
+
+@app.command("uninstall")
+def uninstall_installed(
+    capability_id: str,
+    data_dir: Path | None = typer.Option(None, "--data-dir", hidden=True),
+) -> None:
+    """Remove an installed local capability."""
+    try:
+        _manager(data_dir).uninstall(capability_id)
+    except RuntimeErrorAMCAP as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Uninstalled {capability_id}")
+
+
 @app.command()
 def registry_unavailable() -> None:
     """Explain that registry commands are not available in this release."""
@@ -184,8 +266,6 @@ app.command("login")(registry_unavailable)
 app.command("logout")(registry_unavailable)
 app.command("publish")(registry_unavailable)
 app.command("search")(registry_unavailable)
-app.command("install")(registry_unavailable)
 app.command("upgrade")(registry_unavailable)
 app.command("rollback")(registry_unavailable)
-app.command("uninstall")(registry_unavailable)
 
