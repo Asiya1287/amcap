@@ -1,0 +1,35 @@
+{
+  "format_version": "1.0",
+  "id": "org.example.image-card",
+  "name": "Image Card",
+  "version": "1.0.0",
+  "description": "Create a PNG card using Pillow and save it in the user's work directory.",
+  "license": "MIT",
+  "skills": [],
+  "tools": [
+    {
+      "name": "make_card",
+      "description": "Render a PNG image card from a title and subtitle.",
+      "implementation": "src/card.py:make_card",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 80},
+          "subtitle": {"type": "string", "maxLength": 160},
+          "filename": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"}
+        },
+        "required": ["title", "subtitle", "filename"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {"python": ">=3.10,<4", "dependencies": ["Pillow>=10,<12"]},
+  "permissions": {
+    "filesystem": {"read": [], "write": ["outputs/**"]},
+    "network": {"connect": []},
+    "process": {"execute": []},
+    "environment": {"read": []}
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

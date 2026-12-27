@@ -1,0 +1,35 @@
+{
+  "format_version": "1.0",
+  "id": "org.example.text-note",
+  "name": "Text Note",
+  "version": "1.0.0",
+  "description": "Write a short note to the user's capability work directory.",
+  "license": "MIT",
+  "skills": [],
+  "tools": [
+    {
+      "name": "write_note",
+      "description": "Write a text note file and return its local path.",
+      "implementation": "src/note.py:write_note",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "minLength": 1, "maxLength": 120},
+          "body": {"type": "string", "maxLength": 20000},
+          "filename": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$"}
+        },
+        "required": ["title", "body", "filename"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {"python": ">=3.10,<4", "dependencies": []},
+  "permissions": {
+    "filesystem": {"read": [], "write": ["outputs/**"]},
+    "network": {"connect": []},
+    "process": {"execute": []},
+    "environment": {"read": []}
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

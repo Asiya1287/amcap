@@ -61,9 +61,14 @@ host-provided `SecretProtector` through the Python API.
 ```powershell
 cap mcp serve --transport stdio --user agent-42
 cap mcp status --user agent-42
+cap studio serve --user agent-42 --registry-url http://127.0.0.1:8765
 cap doctor
 ```
 
 The MCP server uses stdio JSON-RPC. `doctor` reports Python, data directory,
 executor, secret protector availability, and registry health without printing
 stored secrets or publisher tokens.
+
+`cap studio serve` starts the local browser-based registry and authoring UI.
+See [the Web Studio guide](web-studio-v1.md) for its features and security
+boundaries.

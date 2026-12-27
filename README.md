@@ -19,4 +19,5 @@ Per-user installation, permission grants, upgrade escalation checks, and secret-
 Candidate discovery and offline structured tool execution are documented in [the discovery and execution spec](docs/discovery-and-execution-v1.md).
 Unified Auto/Manual local management, MCP, and LangChain/LangGraph integration are documented in [the local manager spec](docs/local-manager-v1.md).
 The `cap` author/operator command is documented in [the CLI spec](docs/cap-cli-v1.md).
+Runnable examples are in [samples](samples/), and the local Web Studio is described in [the Studio spec](docs/web-studio-v1.md).
 
