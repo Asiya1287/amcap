@@ -2,3 +2,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .pytest-tmp/
+.venv/
+amcap_agent/data/
+*.egg-info/
+.env
+!.env.example

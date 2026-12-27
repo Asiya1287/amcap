@@ -14,10 +14,10 @@ langchain = ["langchain-core>=0.3"]
 
 [project.scripts]
 capability-system = "capability_system.__main__:main"
-cap = "capability_system.cap_cli:main"
+amcap = "capability_system.cap_cli:main"
 
 [tool.setuptools]
-packages = ["capability_system"]
+packages = ["capability_system", "capability_system.studio"]
 
 [tool.setuptools.package-data]
 capability_system = ["studio/*.html", "studio/*.css", "studio/*.js"]

@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div><span class="eyebrow">LOCAL WORKSPACE</span><h1>Capability Studio</h1></div>
-    <div class="session"><span id="sessionState">Signed out</span><button id="logoutButton" class="quiet" hidden>Sign out</button></div>
+    <div class="session"><label class="user-picker">Active user ID<input id="userId" placeholder="Enter user ID"></label><span id="agentState"></span><span id="sessionState">Signed out</span><button id="logoutButton" class="quiet" hidden>Sign out</button></div>
   </header>
   <main>
     <nav class="tabs" aria-label="Studio sections">
@@ -46,7 +46,7 @@
     </section>
 
     <section id="secrets" class="panel">
-      <div class="section-head"><div><span class="eyebrow">LOCAL USER</span><h2>Per-user secrets</h2><p>Values stay on this host. Only key names appear here.</p></div></div>
+      <div class="section-head"><div><span class="eyebrow">LOCAL USER</span><h2>Per-user secrets</h2><p>Values stay on this host. Only key names appear here. The active user ID above selects whose secrets are managed.</p></div></div>
       <form id="secretForm" class="inline-form"><label>Key<input id="secretKey" required placeholder="SERVICE_TOKEN"></label><label>Value<input id="secretValue" type="password" required autocomplete="new-password"></label><button class="primary">Store secret</button></form>
       <div id="secretList" class="list"></div>
     </section>

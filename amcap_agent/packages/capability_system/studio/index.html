@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Capability Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="eyebrow">LOCAL WORKSPACE</span><h1>Capability Studio</h1></div>
+    <div class="session"><span id="sessionState">Signed out</span><button id="logoutButton" class="quiet" hidden>Sign out</button></div>
+  </header>
+  <main>
+    <nav class="tabs" aria-label="Studio sections">
+      <button class="tab active" data-panel="browse">Browse</button>
+      <button class="tab" data-panel="author">Author & publish</button>
+      <button class="tab" data-panel="secrets">User secrets</button>
+      <button class="tab" data-panel="audit">Audit log</button>
+      <button class="tab" data-panel="account">Publisher account</button>
+    </nav>
+
+    <section id="browse" class="panel active">
+      <div class="section-head"><div><span class="eyebrow">REGISTRY</span><h2>Browse capabilities</h2></div><label class="search"><span>Search</span><input id="searchInput" placeholder="Name, ID, or description"><button id="searchButton">Search</button></label></div>
+      <div id="capabilityList" class="cards"></div>
+      <pre id="inspectOutput" class="inspect" hidden></pre>
+    </section>
+
+    <section id="author" class="panel">
+      <div class="section-head"><div><span class="eyebrow">PACKAGE FORMAT V1</span><h2>Author and publish</h2></div><button id="publishButton" class="primary">Validate & publish</button></div>
+      <div class="author-grid">
+        <label>Capability ID<input id="capId" value="org.example.sample"></label>
+        <label>Display name<input id="capName" value="Sample Capability"></label>
+        <label>Version<input id="capVersion" value="1.0.0"></label>
+        <label>License<input id="capLicense" value="MIT"></label>
+        <label class="wide">Description<input id="capDescription" value="A capability authored in Studio."></label>
+        <label class="wide">Default environment values (JSON object)<textarea id="envDefaults" rows="3">{}</textarea><small>Values are package defaults, not secrets. Each key is added to environment read permissions.</small></label>
+        <label>Tool name<input id="toolName" value="run"></label>
+        <label>Tool description<input id="toolDescription" value="Run the sample capability."></label>
+        <label class="wide">Tool input schema (JSON)<textarea id="inputSchema" rows="5">{"type":"object","properties":{},"additionalProperties":false}</textarea></label>
+        <label class="wide">Python entrypoint source<textarea id="sourceCode" rows="12">def run():
+    return {"message": "hello from Studio"}
+</textarea></label>
+      </div>
+      <p class="note">Studio publishes one Python file at <code>src/tool.py</code>. Sign in under Publisher account first.</p>
+    </section>
+
+    <section id="secrets" class="panel">
+      <div class="section-head"><div><span class="eyebrow">LOCAL USER</span><h2>Per-user secrets</h2><p>Values stay on this host. Only key names appear here.</p></div></div>
+      <form id="secretForm" class="inline-form"><label>Key<input id="secretKey" required placeholder="SERVICE_TOKEN"></label><label>Value<input id="secretValue" type="password" required autocomplete="new-password"></label><button class="primary">Store secret</button></form>
+      <div id="secretList" class="list"></div>
+    </section>
+
+    <section id="audit" class="panel">
+      <div class="section-head"><div><span class="eyebrow">PUBLISHER ACTIVITY</span><h2>Audit log</h2><p>Registry events for your publisher account.</p></div><button id="refreshAudit">Refresh</button></div>
+      <div id="auditList" class="list"></div>
+    </section>
+
+    <section id="account" class="panel">
+      <div class="section-head"><div><span class="eyebrow">REGISTRY ACCESS</span><h2>Publisher account</h2></div></div>
+      <div class="account-grid">
+        <form id="loginForm" class="form-card"><h3>Sign in</h3><label>Username<input id="loginUsername" autocomplete="username" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form>
+        <form id="registerForm" class="form-card"><h3>Create publisher</h3><label>Username<input id="registerUsername" autocomplete="username" required></label><label>Display name<input id="registerDisplay" required></label><label>Password<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></label><button>Create account</button></form>
+      </div>
+    </section>
+    <div id="toast" role="status" aria-live="polite"></div>
+  </main>
+  <script src="/studio.js"></script>
+</body>
+</html>

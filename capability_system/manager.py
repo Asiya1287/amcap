@@ -215,7 +215,7 @@ class CapabilityManager:
             return
         tool = installed["manifest"]["tools"][0]
         plan = self.runtime.prepare_execution(self.user_id, capability_id, tool["name"])
-        self._provision_plan(plan)
+        self._provision_plan(plan, allow_install=True)
 
     def _read_manifest(self, archive: Path) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="manager-manifest-", dir=self.runtime.staging_dir) as directory:

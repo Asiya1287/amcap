@@ -1,4 +1,4 @@
-"""Author and operate capabilities with the ``cap`` command."""
+"""Author and operate capabilities with the ``amcap`` command."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def _request_json(url: str, *, method: str = "GET", body: dict[str, Any] | None 
 def _token(config: dict[str, Any]) -> str:
     value = config.get("access_token")
     if not isinstance(value, str) or not value:
-        raise ValueError("not logged in; run 'cap login' first")
+        raise ValueError("not logged in; run 'amcap login' first")
     return value
 
 
@@ -193,7 +193,7 @@ def _add_json(parser: argparse.ArgumentParser) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cap", description="Create, publish, and operate AI capabilities")
+    parser = argparse.ArgumentParser(prog="amcap", description="Create, publish, and operate AI capabilities")
     commands = parser.add_subparsers(dest="command", required=True)
 
     init = commands.add_parser("init", help="create a capability starter package")
@@ -301,9 +301,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     studio = commands.add_parser("studio", help="open the local Web Studio")
     studio.add_argument("serve", choices=("serve",))
-    studio.add_argument("--user", required=True)
     studio.add_argument("--data-dir", type=Path, default=_default_data_dir())
     studio.add_argument("--registry-url")
+    studio.add_argument("--agent-url", help="optional local agent endpoint to show in Studio")
     studio.add_argument("--host", default="127.0.0.1")
     studio.add_argument("--port", type=int, default=8766)
     return parser
@@ -530,7 +530,7 @@ def _run(args: argparse.Namespace) -> int:
         from .studio import serve_studio
 
         print(f"Capability Studio listening on http://{args.host}:{args.port}", file=sys.stderr)
-        serve_studio(args.host, args.port, registry_url, runtime, args.user)
+        serve_studio(args.host, args.port, registry_url, runtime, args.agent_url)
         return 0
     raise ValueError(f"unsupported command {args.command}")
 
@@ -544,7 +544,7 @@ def main() -> int:
         if getattr(args, "json", False):
             print(json.dumps({"error": str(exc)}, ensure_ascii=False))
         else:
-            print(f"cap: {exc}", file=sys.stderr)
+            print(f"amcap: {exc}", file=sys.stderr)
         return 1
 
 

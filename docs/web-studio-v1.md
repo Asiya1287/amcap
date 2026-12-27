@@ -1,15 +1,27 @@
 # Local Web Studio v1
 
-Run the local browser interface with:
+Start the browser interface without selecting a local user:
 
 ```powershell
-cap studio serve --user desktop-user-42 --registry-url http://127.0.0.1:8765
+amcap studio serve --registry-url http://127.0.0.1:8765
 ```
 
-Open `http://127.0.0.1:8766`. The server binds to loopback by default. It
-provides registry search and inspection, publisher registration and login,
-capability authoring and publishing, local per-user secret management, and
-publisher audit events.
+Optionally provide the local agent endpoint for display in the Studio header:
+
+```powershell
+amcap studio serve --registry-url http://127.0.0.1:8765 --agent-url http://127.0.0.1:8767
+```
+
+Open `http://127.0.0.1:8766`. The server binds to loopback by default. The
+header's Active user ID is selected in the browser and can be switched at any
+time. It scopes per-user secret management; it is not a registry publisher
+account. Use the same ID for CLI local operations such as
+`amcap install <name> --user <id>` and `amcap list --user <id>`.
+
+The Studio provides registry search and inspection, publisher registration and
+login, capability authoring and publishing, per-user secret management, and
+publisher audit events. Publisher sign-in is separate from the active local
+user ID. Registry browsing and publishing do not require a selected user.
 
 Studio keeps the registry bearer token in server memory and sends it only from
 the local Python service to the configured registry. It never returns the
@@ -24,17 +36,4 @@ request. Defaults are package data; credentials belong in the per-user secrets
 panel.
 
 The audit panel requires a signed-in publisher and shows registry events
-available to that publisher. Local runtime operations remain isolated to the
-user passed to `--user`.
-
-## Runnable samples
-
-* `samples/text-note` writes a UTF-8 text file into the capability's isolated
-  working directory.
-* `samples/image-card` installs Pillow and generates a PNG file.
-* `samples/doc-report` installs `python-docx` and generates a Word document.
-
-Validate and package any sample with `cap validate samples/text-note` and
-`cap build samples/text-note`. The two document/image samples declare their
-external pip dependencies in the manifest; Auto Mode provisions them into
-per-install venvs.
+available to that publisher.
