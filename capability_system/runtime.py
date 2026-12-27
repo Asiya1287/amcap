@@ -492,6 +492,47 @@ class CapabilityRuntime:
                 return item
         raise RuntimePolicyError("capability is not installed for this user")
 
+    def uninstall(self, user_id: str, capability_id: str) -> dict[str, Any]:
+        """Remove one user's installed capability, secrets, work, and venv."""
+        key = _user_key(user_id)
+        state = self._get_state(key, capability_id)
+        if state is None:
+            raise RuntimePolicyError("capability is not installed for this user")
+        user_root = self._user_root(key)
+        paths = [
+            user_root / "capabilities" / capability_id,
+            user_root / "work" / capability_id,
+            user_root / "environments" / capability_id,
+        ]
+        for path in paths:
+            try:
+                path.relative_to(user_root)
+            except ValueError as exc:
+                raise RuntimePolicyError("uninstall path escaped the user's runtime directory") from exc
+            if path.exists():
+                entry_stat = path.lstat()
+                if stat.S_ISLNK(entry_stat.st_mode) or bool(getattr(entry_stat, "st_file_attributes", 0) & 0x400):
+                    raise RuntimePolicyError("uninstall path cannot be a symlink or reparse point")
+                shutil.rmtree(path)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM installations WHERE user_key = ? AND capability_id = ?",
+                (key, capability_id),
+            )
+            connection.execute(
+                "DELETE FROM user_secrets WHERE user_key = ? AND capability_id = ?",
+                (key, capability_id),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return {"capability_id": capability_id, "uninstalled": True}
+
     def install_archive(
         self,
         user_id: str,
@@ -654,6 +695,17 @@ class CapabilityRuntime:
         )
 
     def set_secret(self, user_id: str, capability_id: str, env_name: str, value: str) -> None:
+        self._store_secret(user_id, capability_id, env_name, value, require_grant=True)
+
+    def _store_secret(
+        self,
+        user_id: str,
+        capability_id: str,
+        env_name: str,
+        value: str,
+        *,
+        require_grant: bool,
+    ) -> None:
         if self.secret_protector is None:
             raise RuntimePolicyError("a host secret protector is required to store user secrets")
         if not isinstance(env_name, str) or not _ENV_RE.fullmatch(env_name) or _reserved_environment_name(env_name):
@@ -674,12 +726,13 @@ class CapabilityRuntime:
         connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
-            state = connection.execute(
-                "SELECT requested_json, granted_json FROM installations WHERE user_key = ? AND capability_id = ?",
-                (key, capability_id),
-            ).fetchone()
-            if state is None or not self._state_allows(state, secret_scope):
-                raise RuntimePolicyError("user must grant this capability access to the environment variable before storing a secret")
+            if require_grant:
+                state = connection.execute(
+                    "SELECT requested_json, granted_json FROM installations WHERE user_key = ? AND capability_id = ?",
+                    (key, capability_id),
+                ).fetchone()
+                if state is None or not self._state_allows(state, secret_scope):
+                    raise RuntimePolicyError("user must grant this capability access to the environment variable before storing a secret")
             connection.execute(
                 "INSERT INTO user_secrets(user_key, capability_id, env_name, ciphertext, updated_at) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(user_key, capability_id, env_name) DO UPDATE SET ciphertext = excluded.ciphertext, updated_at = excluded.updated_at",
@@ -689,6 +742,33 @@ class CapabilityRuntime:
         except Exception:
             connection.rollback()
             raise
+        finally:
+            connection.close()
+
+    def set_user_environment(self, user_id: str, env_name: str, value: str) -> None:
+        """Store an encrypted per-user value, exposed only to explicitly granted capabilities."""
+        self._store_secret(user_id, "*", env_name, value, require_grant=False)
+
+    def list_user_environment(self, user_id: str) -> list[str]:
+        key = _user_key(user_id)
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT env_name FROM user_secrets WHERE user_key = ? AND capability_id = '*' ORDER BY env_name",
+                (key,),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [row["env_name"] for row in rows]
+
+    def delete_user_environment(self, user_id: str, env_name: str) -> None:
+        key = _user_key(user_id)
+        connection = self._connect()
+        try:
+            connection.execute(
+                "DELETE FROM user_secrets WHERE user_key = ? AND capability_id = '*' AND env_name = ?",
+                (key, env_name),
+            )
         finally:
             connection.close()
 
@@ -731,7 +811,7 @@ class CapabilityRuntime:
         connection = self._connect()
         try:
             rows = connection.execute(
-                "SELECT env_name, ciphertext FROM user_secrets WHERE user_key = ? AND capability_id = ?",
+                "SELECT capability_id, env_name, ciphertext FROM user_secrets WHERE user_key = ? AND capability_id IN (?, '*')",
                 (user_key, capability_id),
             ).fetchall()
         finally:
@@ -744,13 +824,17 @@ class CapabilityRuntime:
         result: dict[str, str] = {}
         for row in rows:
             name = row["env_name"]
+            stored_for = row["capability_id"]
             try:
-                value = self.secret_protector.unprotect(bytes(row["ciphertext"]), self._secret_entropy(user_key, capability_id, name)).decode("utf-8")
+                value = self.secret_protector.unprotect(
+                    bytes(row["ciphertext"]), self._secret_entropy(user_key, stored_for, name)
+                ).decode("utf-8")
             except Exception as exc:
                 raise RuntimePolicyError(f"stored secret for {name} could not be decrypted") from exc
             if "\x00" in value:
                 raise RuntimePolicyError(f"stored secret for {name} is invalid")
-            result[name] = value
+            if stored_for != "*" or name not in result:
+                result[name] = value
         return result
 
     def prepare_execution(self, user_id: str, capability_id: str, tool_name: str) -> ExecutionPlan:

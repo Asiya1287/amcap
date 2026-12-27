@@ -1,0 +1,105 @@
+import io
+import json
+import sys
+import threading
+from pathlib import Path
+
+from capability_system import Registry
+from capability_system import cap_cli
+from capability_system.registry_http import RegistryHTTPServer
+
+
+class IdentityProtector:
+    def protect(self, plaintext: bytes, entropy: bytes) -> bytes:
+        return b"test:" + entropy + b":" + plaintext
+
+    def unprotect(self, ciphertext: bytes, entropy: bytes) -> bytes:
+        prefix = b"test:" + entropy + b":"
+        assert ciphertext.startswith(prefix)
+        return ciphertext[len(prefix):]
+
+
+def invoke(monkeypatch, argv: list[str]) -> int:
+    monkeypatch.setattr(sys, "argv", ["cap", *argv])
+    return cap_cli.main()
+
+
+def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    registry = Registry(tmp_path / "registry.sqlite3", tmp_path / "registry-storage")
+    server = RegistryHTTPServer(("127.0.0.1", 0), registry)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    data_dir = tmp_path / "cli-data"
+    monkeypatch.setattr(cap_cli, "CapabilityRuntime", lambda path: __import__("capability_system").CapabilityRuntime(path, secret_protector=IdentityProtector()))
+    monkeypatch.setattr(cap_cli.getpass, "getpass", lambda _prompt="": "long-test-password-123")
+    try:
+        assert invoke(monkeypatch, ["init", "Echo Service", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["capability_id"] == "echo-service"
+        package = Path("echo-service").resolve()
+        manifest_path = package / "capability.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["permissions"]["environment"]["read"] = ["API_TOKEN"]
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+        assert invoke(monkeypatch, ["validate", str(package), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["valid"] is True
+        assert invoke(monkeypatch, ["test", str(package), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["tests"] == "none"
+        assert invoke(monkeypatch, ["build", str(package), "--output", str(tmp_path / "echo.cap"), "--json"]) == 0
+        assert (tmp_path / "echo.cap").is_file()
+        capsys.readouterr()
+
+        registry_url = f"http://127.0.0.1:{server.server_port}"
+        common = ["--data-dir", str(data_dir), "--registry-url", registry_url, "--json"]
+        assert invoke(monkeypatch, ["register", "--username", "cli-publisher", "--display-name", "CLI Publisher", *common]) == 0
+        capsys.readouterr()
+        assert invoke(monkeypatch, ["login", "--username", "cli-publisher", *common]) == 0
+        assert "access_token" not in json.loads(capsys.readouterr().out)
+        assert invoke(monkeypatch, ["publish", str(package), *common]) == 0
+        assert json.loads(capsys.readouterr().out)["version"] == "0.1.0"
+        assert invoke(monkeypatch, ["search", "echo", *common]) == 0
+        assert json.loads(capsys.readouterr().out)["items"][0]["id"] == "echo-service"
+        assert invoke(monkeypatch, ["inspect", "echo-service", *common]) == 0
+        assert json.loads(capsys.readouterr().out)["id"] == "echo-service"
+
+        config = json.loads((data_dir / "cli-config.json").read_text(encoding="utf-8"))
+        publisher = registry.authenticate(config["access_token"])
+        registry.change_version_status(publisher["id"], "echo-service", "0.1.0", "yanked", "exercise allow-yanked")
+
+        install = ["install", "echo-service", "--user", "alice", "--data-dir", str(data_dir), "--registry-url", registry_url]
+        assert invoke(monkeypatch, [*install, "--version", "0.1.0", "--dry-run", "--json"]) == 1
+        assert "yanked" in json.loads(capsys.readouterr().out)["error"]
+        assert invoke(monkeypatch, [*install, "--version", "0.1.0", "--allow-yanked", "--dry-run", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["dry_run"] is True
+        assert invoke(monkeypatch, [*install, "--version", "0.1.0", "--allow-yanked", "--yes", "--env", "API_TOKEN=secret-value", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["environment_keys_set"] == ["API_TOKEN"]
+        assert invoke(monkeypatch, ["install", "echo-service", "--archive", str(tmp_path / "echo.cap"), "--user", "bob", "--no-yes", "--data-dir", str(data_dir), "--json"]) == 0
+        bob_install = json.loads(capsys.readouterr().out)
+        assert bob_install["granted_permissions"] == []
+        assert invoke(monkeypatch, ["list", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)[0]["id"] == "echo-service"
+
+        assert invoke(monkeypatch, ["env", "set", "SECOND=value", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["stored"] is True
+        assert invoke(monkeypatch, ["env", "list", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["keys"] == ["API_TOKEN", "SECOND"]
+        assert invoke(monkeypatch, ["env", "delete", "SECOND", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["deleted"] is True
+
+        assert invoke(monkeypatch, ["mcp", "status", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "ready"
+        monkeypatch.setattr(sys, "stdin", io.StringIO('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'))
+        assert invoke(monkeypatch, ["mcp", "serve", "--transport", "stdio", "--user", "alice", "--data-dir", str(data_dir)]) == 0
+        assert json.loads(capsys.readouterr().out)["result"]["tools"]
+        assert invoke(monkeypatch, ["doctor", "--data-dir", str(data_dir), "--registry-url", registry_url, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["registry"] == "ok"
+        assert invoke(monkeypatch, ["uninstall", "echo-service", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["uninstalled"] is True
+        assert invoke(monkeypatch, ["logout", *common]) == 0
+        assert json.loads(capsys.readouterr().out)["logged_out"] is True
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+

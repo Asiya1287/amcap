@@ -18,4 +18,5 @@ The centralized HTTP registry API and deployment model are documented in [the re
 Per-user installation, permission grants, upgrade escalation checks, and secret-safe execution plans are documented in [the runtime isolation spec](docs/runtime-isolation-v1.md).
 Candidate discovery and offline structured tool execution are documented in [the discovery and execution spec](docs/discovery-and-execution-v1.md).
 Unified Auto/Manual local management, MCP, and LangChain/LangGraph integration are documented in [the local manager spec](docs/local-manager-v1.md).
+The `cap` author/operator command is documented in [the CLI spec](docs/cap-cli-v1.md).
 
