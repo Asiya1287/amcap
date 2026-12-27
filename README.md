@@ -15,4 +15,5 @@ python -m capability_system serve --database registry-data\registry.sqlite3 --st
 
 See [the v1 format specification](docs/package-format-v1.md) for the normative layout, fields, security rules, and complete example.
 The centralized HTTP registry API and deployment model are documented in [the registry service spec](docs/registry-service-v1.md).
+Per-user installation, permission grants, upgrade escalation checks, and secret-safe execution plans are documented in [the runtime isolation spec](docs/runtime-isolation-v1.md).
 

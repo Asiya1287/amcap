@@ -61,7 +61,7 @@ All permission scopes are package-relative or exact-name allowlists. Omitted ite
 }
 ```
 
-Filesystem patterns are canonical relative paths. `*` is allowed only as the final `/**` suffix to cover descendants. Network entries are exact DNS hostnames (no wildcard, URL, port, or scheme). Process entries are executable basenames. Environment entries are environment variable names. Hosts should grant only the requested access they can enforce and should isolate each capability's filesystem and process scope.
+Filesystem patterns are canonical relative paths. `*` is allowed only as the final `/**` suffix to cover descendants. Network entries are exact DNS hostnames (no wildcard, URL, port, or scheme). Process entries are executable basenames. Environment entries are uppercase application variable names; runtime-reserved names such as `PATH`, `HOME`, `SYSTEMROOT`, `TEMP`, `PYTHONPATH`, `LD_PRELOAD`, and `DYLD_*` are rejected. Hosts should grant only the requested access they can enforce and should isolate each capability's filesystem and process scope.
 
 ### Environment defaults and end-user requirements
 

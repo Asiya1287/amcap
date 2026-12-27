@@ -43,6 +43,9 @@ _SEMVER_RE = re.compile(
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 _ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+_ENV_DENY_EXACT = {
+    "PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC"
+}
 _LICENSE_RE = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9.+-]*|LicenseRef-[A-Za-z0-9.-]+)$")
 _TOOL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _SKILL_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
@@ -120,6 +123,15 @@ def _safe_relative_path(value: Any, *, allow_descendant_glob: bool = False) -> b
         if device_name in {"con", "prn", "aux", "nul"} or re.fullmatch(r"(?:com|lpt)[1-9]", device_name):
             return False
     return True
+
+
+def _safe_environment_name(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and _ENV_RE.fullmatch(value) is not None
+        and value not in _ENV_DENY_EXACT
+        and not value.startswith(("PYTHON", "LD_", "DYLD_"))
+    )
 
 
 def _is_link_or_reparse(st: os.stat_result) -> bool:
@@ -498,8 +510,8 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
                 issues.append(ValidationIssue("permissions.environment.read", "must be an array"))
             else:
                 for index, value in enumerate(values):
-                    if not isinstance(value, str) or not _ENV_RE.fullmatch(value):
-                        issues.append(ValidationIssue(f"permissions.environment.read[{index}]", "must be an uppercase environment variable name"))
+                    if not _safe_environment_name(value):
+                        issues.append(ValidationIssue(f"permissions.environment.read[{index}]", "must be an uppercase application environment name, not a reserved runtime variable"))
                     else:
                         env_read.add(value)
         else:
@@ -515,8 +527,8 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
         for name, value in defaults.items():
             if isinstance(name, str):
                 default_env_names.add(name)
-            if not isinstance(name, str) or not _ENV_RE.fullmatch(name):
-                issues.append(ValidationIssue("environment_defaults", f"invalid environment variable name {name!r}"))
+            if not _safe_environment_name(name):
+                issues.append(ValidationIssue("environment_defaults", f"invalid or reserved environment variable name {name!r}"))
             if not (value is None or isinstance(value, (str, bool, int, float))):
                 issues.append(ValidationIssue(f"environment_defaults.{name}", "must be a scalar JSON value"))
             elif isinstance(value, float) and not math.isfinite(value):
@@ -551,14 +563,14 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
                 issues.append(ValidationIssue(f"{path}.required", "must be a boolean"))
             env_name = requirement.get("env")
             if requirement.get("kind") == "credential":
-                if not isinstance(env_name, str) or not _ENV_RE.fullmatch(env_name):
+                if not _safe_environment_name(env_name):
                     issues.append(ValidationIssue(f"{path}.env", "credential requirements must name an uppercase environment variable"))
                 elif env_name not in env_read:
                     issues.append(ValidationIssue(f"{path}.env", "requires a matching permissions.environment.read entry"))
                 elif env_name in default_env_names:
                     issues.append(ValidationIssue(f"{path}.env", "credential values cannot be supplied through environment_defaults"))
-            elif env_name is not None and (not isinstance(env_name, str) or not _ENV_RE.fullmatch(env_name)):
-                issues.append(ValidationIssue(f"{path}.env", "must be an uppercase environment variable name"))
+            elif env_name is not None and not _safe_environment_name(env_name):
+                issues.append(ValidationIssue(f"{path}.env", "must be an uppercase application environment name, not a reserved runtime variable"))
             elif env_name is not None and env_name not in env_read:
                 issues.append(ValidationIssue(f"{path}.env", "requires a matching permissions.environment.read entry"))
     elif "end_user_requirements" in manifest:
