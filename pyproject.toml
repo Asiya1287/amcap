@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "capability-system-reference"
+version = "0.1.0"
+description = "Framework-independent capability package format and safe reference tooling"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+capability-system = "capability_system.__main__:main"
+
+[tool.setuptools]
+packages = ["capability_system"]

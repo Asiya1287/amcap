@@ -1,0 +1,18 @@
+# Capability Package Format
+
+This repository contains a framework-independent v1 capability package format and a small Python reference validator/archiver. A package is a directory rooted at `capability.json`; a distributable `.cap` file is a ZIP archive of that directory.
+
+## Commands
+
+```powershell
+python -m capability_system validate path\to\capability
+python -m capability_system pack path\to\capability output.cap
+python -m capability_system unpack input.cap extracted-capability
+python -m capability_system serve --database registry-data\registry.sqlite3 --storage registry-data
+```
+
+`validate` never imports or executes files from a capability. It checks the manifest, referenced files, tool input schemas, permission declarations, dependency strings, and Python tool syntax/declarations. `pack` and `unpack` reject symlinks and unsafe paths. Extraction refuses to overwrite an existing destination.
+
+See [the v1 format specification](docs/package-format-v1.md) for the normative layout, fields, security rules, and complete example.
+The centralized HTTP registry API and deployment model are documented in [the registry service spec](docs/registry-service-v1.md).
+
