@@ -39,6 +39,7 @@ class StudioHTTPServer(ThreadingHTTPServer):
         self.runtime = runtime
         self.agent_url = agent_url.rstrip("/") if agent_url else None
         self.publisher_token: str | None = None
+        self.publisher: dict[str, Any] | None = None
         super().__init__(address, StudioRequestHandler)
 
 
@@ -89,7 +90,10 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
         if parsed.path.startswith("/api/"):
             try:
                 if parsed.path == "/api/session":
-                    self._json(200, {"logged_in": bool(self.server.publisher_token)})
+                    publisher = self.server.publisher if self.server.publisher_token else None
+                    user_id = publisher.get("username") if publisher else None
+                    logged_in = isinstance(user_id, str) and bool(user_id)
+                    self._json(200, {"logged_in": logged_in, "user_id": user_id if logged_in else None})
                 elif parsed.path == "/api/config":
                     self._json(200, {"registry_url": self.server.registry_url, "agent_url": self.server.agent_url})
                 elif parsed.path == "/api/capabilities":
@@ -103,7 +107,7 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
                     _, payload, _ = self._registry("/v1/audit?limit=100", auth=True)
                     self._json(200, json.loads(payload.decode("utf-8")))
                 elif parsed.path == "/api/env":
-                    user_id = self._user_id(query.get("user_id", [""])[0])
+                    user_id = self._session_user_id(query.get("user_id", [""])[0])
                     self._json(200, {"user_id": user_id, "keys": self.server.runtime.list_user_environment(user_id)})
                 else:
                     self._json(404, {"error": "not found"})
@@ -125,11 +129,15 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
                 _, payload, _ = self._registry("/v1/sessions", method="POST", body=json.dumps(body).encode())
                 result = json.loads(payload.decode("utf-8"))
                 self.server.publisher_token = result["access_token"]
-                self._json(200, {"publisher": result["publisher"], "logged_in": True})
+                self.server.publisher = result["publisher"]
+                self._json(200, {"publisher": result["publisher"], "logged_in": True, "user_id": result["publisher"]["username"]})
             elif path == "/api/logout":
-                if self.server.publisher_token:
-                    self._registry("/v1/sessions/revoke", method="POST", body=b"", auth=True)
-                self.server.publisher_token = None
+                try:
+                    if self.server.publisher_token:
+                        self._registry("/v1/sessions/revoke", method="POST", body=b"", auth=True)
+                finally:
+                    self.server.publisher_token = None
+                    self.server.publisher = None
                 self._json(200, {"logged_out": True})
             elif path == "/api/publish":
                 archive = self._build_archive(body)
@@ -149,7 +157,7 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
                 finally:
                     archive.unlink(missing_ok=True)
             elif path == "/api/env":
-                user_id = self._user_id(body.get("user_id", ""))
+                user_id = self._session_user_id(body.get("user_id", ""))
                 self.server.runtime.set_user_environment(user_id, body["key"], body["value"])
                 self._json(200, {"key": body["key"], "stored": True})
             else:
@@ -163,7 +171,7 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
             key = path.removeprefix("/api/env/")
             try:
                 query = parse_qs(urlsplit(self.path).query)
-                user_id = self._user_id(query.get("user_id", [""])[0])
+                user_id = self._session_user_id(query.get("user_id", [""])[0])
                 self.server.runtime.delete_user_environment(user_id, key)
                 self._json(200, {"key": key, "deleted": True})
             except (RuntimePolicyError, ValueError) as exc:
@@ -171,11 +179,15 @@ class StudioRequestHandler(SimpleHTTPRequestHandler):
             return
         self._json(404, {"error": "not found"})
 
-    @staticmethod
-    def _user_id(value: Any) -> str:
-        if not isinstance(value, str) or not value.strip() or len(value) > 200:
-            raise ValueError("enter a user ID to manage per-user secrets")
-        return value.strip()
+    def _session_user_id(self, value: Any) -> str:
+        if not self.server.publisher_token or not self.server.publisher:
+            raise ValueError("sign in to manage per-user secrets")
+        session_user = self.server.publisher.get("username")
+        if not isinstance(session_user, str) or not session_user:
+            raise ValueError("signed-in publisher has no user ID")
+        if value != session_user:
+            raise ValueError("secret access is limited to the signed-in publisher user ID")
+        return session_user
 
     def _build_archive(self, body: dict[str, Any]) -> Path:
         manifest = body.get("manifest")

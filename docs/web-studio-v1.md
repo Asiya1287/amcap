@@ -12,16 +12,16 @@ Optionally provide the local agent endpoint for display in the Studio header:
 amcap studio serve --registry-url http://127.0.0.1:8765 --agent-url http://127.0.0.1:8767
 ```
 
-Open `http://127.0.0.1:8766`. The server binds to loopback by default. The
-header's Active user ID is selected in the browser and can be switched at any
-time. It scopes per-user secret management; it is not a registry publisher
-account. Use the same ID for CLI local operations such as
-`amcap install <name> --user <id>` and `amcap list --user <id>`.
+Open `http://127.0.0.1:8766`. The server binds to loopback by default. After
+publisher sign-in, Studio fills the Active user ID from the publisher username
+and scopes local secret management to that ID. Signing out clears the ID and
+hides the secrets view. Use the same username as the user argument for CLI
+local operations such as `amcap install <name> --user <id>` and
+`amcap list --user <id>`.
 
 The Studio provides registry search and inspection, publisher registration and
 login, capability authoring and publishing, per-user secret management, and
-publisher audit events. Publisher sign-in is separate from the active local
-user ID. Registry browsing and publishing do not require a selected user.
+publisher audit events. Registry browsing and publishing do not require sign-in.
 
 Studio keeps the registry bearer token in server memory and sends it only from
 the local Python service to the configured registry. It never returns the
