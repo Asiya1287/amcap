@@ -9,6 +9,9 @@ description = "Framework-independent capability package format and safe referenc
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+langchain = ["langchain-core>=0.3"]
+
 [project.scripts]
 capability-system = "capability_system.__main__:main"
 

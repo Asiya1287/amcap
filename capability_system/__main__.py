@@ -8,6 +8,9 @@ import sys
 from .archive import PackageError, extract_package, pack_package
 from .registry import Registry, RegistryError
 from .registry_http import RegistryHTTPServer
+from .runtime import CapabilityRuntime
+from .manager import CapabilityManager
+from .mcp_server import LocalMCPServer
 from .validator import validate_package
 
 
@@ -27,6 +30,11 @@ def main() -> int:
     serve_parser.add_argument("--storage", default="registry-data")
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8765)
+    mcp_parser = commands.add_parser("mcp", help="run the local capability manager MCP server over stdio")
+    mcp_parser.add_argument("--root", default="capability-data")
+    mcp_parser.add_argument("--user", required=True)
+    mcp_parser.add_argument("--mode", choices=("auto", "manual"), default="manual")
+    mcp_parser.add_argument("--registry-url")
     args = parser.parse_args()
 
     try:
@@ -43,6 +51,12 @@ def main() -> int:
         elif args.command == "unpack":
             result = extract_package(args.archive_path, args.destination_dir)
             print(result)
+        elif args.command == "mcp":
+            runtime = CapabilityRuntime(args.root)
+            manager = CapabilityManager(
+                runtime, args.user, mode=args.mode, registry_url=args.registry_url
+            )
+            LocalMCPServer(manager).serve()
         else:
             registry = Registry(args.database, args.storage)
             server = RegistryHTTPServer((args.host, args.port), registry)

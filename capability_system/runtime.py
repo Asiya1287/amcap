@@ -1,10 +1,4 @@
-"""Per-user capability installs, permission policy, and secret-safe execution plans.
-
-The runtime deliberately has no unsandboxed subprocess fallback. A host supplies
-an executor that enforces the permissions in :class:`ExecutionPlan` at the OS
-boundary. The plan's environment is built from declared defaults and that
-user's stored secrets only; ``os.environ`` is never copied.
-"""
+"""Per-user capability installs, permission policy, and secret-safe execution plans."""
 
 from __future__ import annotations
 
@@ -24,6 +18,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Protocol
 
 from .archive import ArchiveLimits, PackageError, extract_package
+from .structured import normalize_tool_output, validate_tool_input
 
 
 _CAPABILITY_ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
@@ -78,13 +73,11 @@ class SecretProtector(Protocol):
 
 
 class SandboxExecutor(Protocol):
-    """Trusted host backend that runs a tool with the plan's exact policy.
+    """Pluggable host backend that runs a tool from an execution plan.
 
-    Implementations must enforce filesystem, network, and process scopes at the
-    operating-system boundary. They must use ``plan.environment`` as the full
-    environment input, not merge it with the host process environment.
-    Dependency installation must use a separate per-user, per-capability
-    environment and must not receive ``plan.environment``.
+    A production executor should enforce filesystem, network, and process
+    scopes at the OS boundary. All executors must use ``plan.environment`` as
+    their full environment input, not merge it with the host process environment.
     """
 
     def execute(self, plan: "ExecutionPlan", tool_input: Any) -> Any: ...
@@ -99,6 +92,7 @@ class ExecutionPlan:
     implementation: str
     package_root: Path
     working_directory: Path
+    environment_directory: Path
     input_schema: Any
     python_requirement: str
     dependencies: tuple[str, ...]
@@ -330,8 +324,8 @@ class CapabilityRuntime:
 
     A capability's package files and working directory are private to a stable
     host user ID. User secrets are encrypted at rest and indexed by user,
-    capability, and environment name. Runtime execution requires a host
-    ``SandboxExecutor``; this class never falls back to an unsandboxed process.
+    capability, and environment name. Runtime execution defaults to the local
+    MVP subprocess executor; production hosts can inject a stricter executor.
     """
 
     def __init__(
@@ -358,6 +352,12 @@ class CapabilityRuntime:
         if secret_protector is None and os.name == "nt":
             secret_protector = WindowsDPAPIProtector()
         self.secret_protector = secret_protector
+        if executor is None:
+            # Import here to avoid a module cycle while keeping the protocol
+            # injectable for stronger host-provided sandboxes.
+            from .subprocess_executor import SubprocessSandboxExecutor
+
+            executor = SubprocessSandboxExecutor()
         self.executor = executor
         self.archive_limits = archive_limits
         self._initialize()
@@ -456,6 +456,41 @@ class CapabilityRuntime:
             ).fetchone()
         finally:
             connection.close()
+
+    def list_installed(self, user_id: str) -> list[dict[str, Any]]:
+        """List a user's installed capabilities without reading any secrets."""
+        key = _user_key(user_id)
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT capability_id, current_version, manifest_json, requested_json, granted_json, installed_at FROM installations WHERE user_key = ? ORDER BY capability_id",
+                (key,),
+            ).fetchall()
+        finally:
+            connection.close()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            manifest = json.loads(row["manifest_json"])
+            results.append(
+                {
+                    "id": row["capability_id"],
+                    "version": row["current_version"],
+                    "name": manifest["name"],
+                    "description": manifest["description"],
+                    "license": manifest["license"],
+                    "requested_permissions": json.loads(row["requested_json"]),
+                    "granted_permissions": json.loads(row["granted_json"]),
+                    "installed_at": int(row["installed_at"]),
+                    "manifest": manifest,
+                }
+            )
+        return results
+
+    def inspect_installed(self, user_id: str, capability_id: str) -> dict[str, Any]:
+        for item in self.list_installed(user_id):
+            if item["id"] == capability_id:
+                return item
+        raise RuntimePolicyError("capability is not installed for this user")
 
     def install_archive(
         self,
@@ -765,6 +800,8 @@ class CapabilityRuntime:
 
         workdir = self._user_root(key) / "work" / capability_id
         self._ensure_directory(workdir)
+        environment_directory = self._user_root(key) / "environments" / capability_id / version
+        self._ensure_directory(environment_directory)
         return ExecutionPlan(
             user_key=key,
             capability_id=capability_id,
@@ -773,6 +810,7 @@ class CapabilityRuntime:
             implementation=implementation,
             package_root=package_root,
             working_directory=workdir,
+            environment_directory=environment_directory,
             input_schema=tool["input_schema"],
             python_requirement=manifest["runtime"]["python"],
             dependencies=tuple(manifest["runtime"]["dependencies"]),
@@ -782,9 +820,11 @@ class CapabilityRuntime:
 
     def execute_tool(self, user_id: str, capability_id: str, tool_name: str, tool_input: Any) -> Any:
         if self.executor is None:
-            raise SandboxUnavailable("no OS-enforcing sandbox executor is configured")
+            raise SandboxUnavailable("no sandbox executor is configured")
         plan = self.prepare_execution(user_id, capability_id, tool_name)
-        return self.executor.execute(plan, tool_input)
+        structured_input = validate_tool_input(plan.input_schema, tool_input)
+        result = self.executor.execute(plan, structured_input)
+        return normalize_tool_output(result)
 
     @staticmethod
     def _safe_installed_source(package_root: Path, relative_path: str) -> bool:
