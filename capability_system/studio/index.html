@@ -12,12 +12,21 @@
     <div class="session"><label id="activeUserWrap" class="user-picker" hidden>Active user ID<input id="userId" readonly></label><span id="agentState"></span><span id="sessionState"></span><button id="loginButton" class="quiet">Log in</button><button id="logoutButton" class="quiet" hidden>Sign out</button></div>
   </header>
   <main>
+    <section id="authGate" class="auth-gate" hidden>
+      <div class="auth-card">
+        <span class="eyebrow">REGISTRY ACCESS</span>
+        <h2 id="authTitle">Sign in</h2>
+        <form id="loginForm" class="form-card"><label>Username<input id="loginUsername" autocomplete="username" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Sign in</button></form>
+        <form id="registerForm" class="form-card" hidden><label>Username<input id="registerUsername" autocomplete="username" required></label><label>Display name<input id="registerDisplay" required></label><label>Password<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></label><button class="primary" type="submit">Create account</button></form>
+        <p id="authSwitch" class="auth-switch">New publisher? <button id="showRegister" type="button" class="text-button">Create an account</button></p>
+      </div>
+    </section>
+    <div id="studioApp" hidden>
     <nav class="tabs" aria-label="Studio sections">
       <button class="tab active" data-panel="browse">Browse</button>
       <button class="tab" data-panel="author">Author & publish</button>
       <button class="tab" data-panel="secrets">User secrets</button>
       <button class="tab" data-panel="audit">Audit log</button>
-      <button class="tab" data-panel="account">Publisher account</button>
     </nav>
 
     <section id="browse" class="panel active">
@@ -42,11 +51,11 @@
     return {"message": "hello from Studio"}
 </textarea></label>
       </div>
-      <p class="note">Studio publishes one Python file at <code>src/tool.py</code>. Sign in under Publisher account first.</p>
+      <p class="note">Studio publishes one Python file at <code>src/tool.py</code>.</p>
     </section>
 
     <section id="secrets" class="panel">
-      <div class="section-head"><div><span class="eyebrow">LOCAL USER</span><h2>Per-user secrets</h2><p>Values stay on this host. Only key names appear here. The active user ID above selects whose secrets are managed.</p></div></div>
+      <div class="section-head"><div><span class="eyebrow">LOCAL USER</span><h2>Per-user secrets</h2><p>Values stay on this host. Only key names appear here.</p></div></div>
       <form id="secretForm" class="inline-form"><label>Key<input id="secretKey" required placeholder="SERVICE_TOKEN"></label><label>Value<input id="secretValue" type="password" required autocomplete="new-password"></label><button class="primary">Store secret</button></form>
       <div id="secretList" class="list"></div>
     </section>
@@ -56,13 +65,7 @@
       <div id="auditList" class="list"></div>
     </section>
 
-    <section id="account" class="panel">
-      <div class="section-head"><div><span class="eyebrow">REGISTRY ACCESS</span><h2>Publisher account</h2></div></div>
-      <div class="account-grid">
-        <form id="loginForm" class="form-card"><h3>Sign in</h3><label>Username<input id="loginUsername" autocomplete="username" required></label><label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button></form>
-        <form id="registerForm" class="form-card"><h3>Create publisher</h3><label>Username<input id="registerUsername" autocomplete="username" required></label><label>Display name<input id="registerDisplay" required></label><label>Password<input id="registerPassword" type="password" autocomplete="new-password" minlength="12" required></label><button>Create account</button></form>
-      </div>
-    </section>
+    </div>
     <div id="toast" role="status" aria-live="polite"></div>
   </main>
   <script src="/studio.js"></script>
