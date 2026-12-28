@@ -12,9 +12,10 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
+from urllib.request import Request, urlopen
 
-from capability_system import CapabilityManager, CapabilityRuntime, requested_permissions
+from capability_system import CapabilityManager, CapabilityRuntime, permission_escalations, requested_permissions
 from amcap_agent.agent import (
     ROOT, Groq, answer_conversationally, answer_with_skill, capability_acquire_and_execute, capability_acquire_skill, format_capability_result,
     load_dotenv, plan_turn, registry_tool_catalog,
@@ -197,6 +198,22 @@ def make_handler(service: AgentRuntime):
                 with service.lock:
                     rows = [dict(x) for x in service.tasks.values() if not query.get("user_id") or x["user_id"] == query["user_id"][0]]
                 self._json(200, {"items": rows}); return
+            if parsed.path == "/v1/installed":
+                user = (query.get("user_id") or [""])[0].strip()
+                if not user: self._json(400, {"error":"user_id is required"}); return
+                rows = service.runtime.list_installed(user)
+                manager = CapabilityManager(service.runtime, user, mode="auto", registry_url=service.registry_url)
+                discovered = manager.discover("", limit=100).get("items", [])
+                latest_by_id = {item.get("id"): item.get("latest_version") for item in discovered if item.get("id")}
+                items = [{
+                    "id": item["id"], "name": item["name"], "version": item["version"],
+                    "description": item["description"], "license": item["license"],
+                    "installed_at": item["installed_at"],
+                    "type": "skills + tools" if item["manifest"].get("tools") else "skills only",
+                    "latest_version": latest_by_id.get(item["id"]) or item["version"],
+                    "upgrade_available": bool(latest_by_id.get(item["id"]) and latest_by_id[item["id"]] != item["version"]),
+                } for item in rows]
+                self._json(200, {"user_id":user,"items":items}); return
             if parsed.path == "/v1/approvals":
                 with service.lock: rows = [{k:v for k,v in x.items() if k != "decision"} for x in service.approvals.values() if x["status"] == "pending"]
                 self._json(200, {"items": rows}); return
@@ -219,6 +236,43 @@ def make_handler(service: AgentRuntime):
                     user, prompt, auto = body.get("user_id"), body.get("prompt"), body.get("auto_approve", False)
                     if not isinstance(user,str) or not user.strip() or not isinstance(prompt,str) or not prompt.strip() or not isinstance(auto,bool): raise ValueError("user_id, prompt, and boolean auto_approve are required")
                     self._json(202, service.submit(user.strip(),prompt.strip(),auto)); return
+                if path.startswith("/v1/installed/") and path.endswith("/upgrade"):
+                    user = body.get("user_id")
+                    if not isinstance(user, str) or not user.strip(): raise ValueError("user_id is required")
+                    capability_id = path[len("/v1/installed/"):-len("/upgrade")].strip("/")
+                    from urllib.parse import unquote
+                    capability_id = unquote(capability_id)
+                    if not capability_id: raise ValueError("capability_id is required")
+                    approved = body.get("approved_permissions", [])
+                    acknowledge = body.get("acknowledge_escalation", False)
+                    if not isinstance(approved, list) or any(not isinstance(item, str) for item in approved): raise ValueError("approved_permissions must be a list of permission scopes")
+                    if not isinstance(acknowledge, bool): raise ValueError("acknowledge_escalation must be a boolean")
+                    user = user.strip()
+                    installed = next((item for item in service.runtime.list_installed(user) if item["id"] == capability_id), None)
+                    if installed is None: self._json(404, {"error":"capability is not installed for this user"}); return
+                    manager = CapabilityManager(service.runtime, user, mode="auto", registry_url=service.registry_url)
+                    discovered = manager.discover(capability_id, limit=100).get("items", [])
+                    candidate = next((item for item in discovered if item.get("id") == capability_id), None)
+                    latest = candidate.get("latest_version") if candidate else None
+                    if not isinstance(latest, str): self._json(404, {"error":"no active registry version is available"}); return
+                    if latest == installed["version"]: self._json(409, {"error":"capability is already at the latest version", "installed_version":installed["version"], "latest_version":latest}); return
+                    metadata_url = f"{service.registry_url}/v1/capabilities/{quote(capability_id, safe='')}/versions/{quote(latest, safe='')}"
+                    with urlopen(Request(metadata_url, headers={"Accept":"application/json"}), timeout=8) as response:
+                        metadata = json.loads(response.read(5 * 1024 * 1024 + 1).decode("utf-8"))
+                    manifest = metadata.get("manifest") if isinstance(metadata, dict) else None
+                    if not isinstance(manifest, dict): raise ValueError("registry returned invalid capability metadata")
+                    escalations = permission_escalations(installed["requested_permissions"], requested_permissions(manifest))
+                    if escalations and not acknowledge:
+                        self._json(409, {"error":"permission escalation requires approval", "capability_id":capability_id, "installed_version":installed["version"], "latest_version":latest, "permissions":escalations}); return
+                    try:
+                        result = manager.install(capability_id, version=latest, approved_permissions=approved, acknowledge_escalation=acknowledge)
+                    except Exception as exc:
+                        cause = exc.__cause__
+                        scopes = getattr(cause, "permissions", None)
+                        if cause is not None and cause.__class__.__name__ == "PermissionEscalation" and isinstance(scopes, list):
+                            self._json(409, {"error":"permission escalation requires approval", "capability_id":capability_id, "installed_version":installed["version"], "latest_version":latest, "permissions":scopes}); return
+                        raise
+                    self._json(200, {"upgraded":True,"user_id":user,"capability_id":capability_id,"previous_version":installed["version"],"installed_version":result["version"]}); return
                 if path == "/v1/secrets":
                     user, name, value = body.get("user_id"), body.get("name"), body.get("value")
                     if not isinstance(user,str) or not user or not isinstance(name,str) or not isinstance(value,str): raise ValueError("user_id, name, and value are required")

@@ -7,7 +7,8 @@ from urllib.request import Request, urlopen
 
 from amcap_agent.agent_api import AgentRuntime, load_agent_environment, make_handler, settings_from_env
 from amcap_agent.agent import ROOT, format_capability_result
-from capability_system import CapabilityRuntime
+from capability_system import CapabilityRuntime, Registry, CapabilityManager, pack_package
+from capability_system.registry_http import RegistryHTTPServer
 from http.server import ThreadingHTTPServer
 
 
@@ -122,6 +123,13 @@ def test_agent_applies_matching_skills_only_capability(tmp_path):
     prompt = "I want to create project but don't know how to do tasks step by step can you help me with that?"
     try:
         request = Request(base + "/v1/tasks", data=json.dumps({"user_id": "dev", "prompt": prompt, "auto_approve": False}).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(base + "/v1/installed?user_id=dev") as response:
+            installed = json.loads(response.read())
+        assert len(installed["items"]) == 1
+        assert {key: installed["items"][0][key] for key in ("id", "name", "version", "description", "license", "type")} == {"id": capability_id, "name": "Project Step Guide", "version": "0.1.0", "description": manifest["description"], "license": "MIT", "type": "skills only"}
+        assert installed["items"][0]["installed_at"] > 0
+        with urlopen(base + "/v1/installed?user_id=someone-else") as response:
+            assert json.loads(response.read())["items"] == []
         with urlopen(request) as response:
             task_id = json.loads(response.read())["id"]
         for _ in range(100):
@@ -138,6 +146,72 @@ def test_agent_applies_matching_skills_only_capability(tmp_path):
         assert any("no package code was executed" in event["message"].lower() for event in current["logs"])
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=2)
+
+
+def test_agent_api_upgrade_is_per_user_and_execution_uses_new_version(tmp_path):
+    registry = Registry(tmp_path / "registry.sqlite3", tmp_path / "registry-storage")
+    publisher = registry.register_publisher("upgrade-owner", "long-upgrade-password-123", "Upgrade Owner")
+    registry_server = RegistryHTTPServer(("127.0.0.1", 0), registry)
+    registry_thread = threading.Thread(target=registry_server.serve_forever, daemon=True); registry_thread.start()
+    registry_url = f"http://127.0.0.1:{registry_server.server_port}"
+
+    def package(version, answer, connect=()):
+        root = tmp_path / f"package-{version}"
+        (root / "src").mkdir(parents=True)
+        (root / "README.md").write_text("# Upgrade fixture", encoding="utf-8")
+        manifest = {
+            "format_version": "1.0", "id": "org.example.api-upgrade", "name": "API Upgrade Fixture", "version": version,
+            "description": "A fixture for per-user Agent API upgrades.", "license": "MIT", "tags": ["upgrade-test"], "skills": [],
+            "tools": [{"name": "run", "description": "Return this version.", "implementation": "src/tool.py:run", "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}],
+            "runtime": {"python": ">=3.10,<4", "dependencies": []},
+            "permissions": {"filesystem": {"read": [], "write": []}, "network": {"connect": list(connect)}, "process": {"execute": []}, "environment": {"read": []}},
+            "environment_defaults": {}, "end_user_requirements": [],
+        }
+        (root / "capability.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (root / "src" / "tool.py").write_text(f"def run():\n    return {{'version': {answer!r}}}\n", encoding="utf-8")
+        archive = tmp_path / f"{version}.cap"
+        pack_package(root, archive)
+        registry.publish(publisher["id"], manifest["id"], archive)
+
+    package("0.1.0", "v1")
+    runtime = CapabilityRuntime(tmp_path / "runtime", secret_protector=Protector())
+    manager_a = CapabilityManager(runtime, "user-a", mode="auto", registry_url=registry_url)
+    manager_b = CapabilityManager(runtime, "user-b", mode="auto", registry_url=registry_url)
+    manager_a.install("org.example.api-upgrade")
+    manager_b.install("org.example.api-upgrade")
+    package("0.1.1", "v2", connect=("api.example.com",))
+
+    service = AgentRuntime(runtime, FakeClient(), "test-model", registry_url)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        with urlopen(base + "/v1/installed?user_id=user-a") as response:
+            before = json.loads(response.read())["items"][0]
+        assert before["version"] == "0.1.0" and before["latest_version"] == "0.1.1" and before["upgrade_available"] is True
+        upgrade_path = base + "/v1/installed/org.example.api-upgrade/upgrade"
+        request = Request(upgrade_path, data=json.dumps({"user_id": "user-a"}).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urlopen(request)
+            assert False, "permission escalation must be approved before upgrade"
+        except HTTPError as error:
+            error_body = error.read()
+            assert error.code == 409, error_body.decode(errors="replace")
+            escalation = json.loads(error_body)
+        assert escalation["permissions"] == ["network.connect:api.example.com"]
+        body = json.dumps({"user_id": "user-a", "approved_permissions": escalation["permissions"], "acknowledge_escalation": True}).encode()
+        request = Request(upgrade_path, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(request) as response:
+            upgraded = json.loads(response.read())
+        assert upgraded["previous_version"] == "0.1.0" and upgraded["installed_version"] == "0.1.1"
+        assert runtime.execute_tool("user-a", "org.example.api-upgrade", "run", {}) == {"version": "v2"}
+        assert runtime.execute_tool("user-b", "org.example.api-upgrade", "run", {}) == {"version": "v1"}
+        with urlopen(base + "/v1/installed?user_id=user-b") as response:
+            unchanged = json.loads(response.read())["items"][0]
+        assert unchanged["version"] == "0.1.0" and unchanged["upgrade_available"] is True
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=2)
+        registry_server.shutdown(); registry_server.server_close(); registry_thread.join(timeout=2)
 
 
 def test_agent_api_tasks_and_secret_names(tmp_path):
