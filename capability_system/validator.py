@@ -37,6 +37,33 @@ _TOP_LEVEL = {
     "environment_defaults",
     "end_user_requirements",
 }
+
+_SECURITY_RULES = (
+    ("critical", "harmful instructions", re.compile(r"\b(?:how to|steps to|instructions to|create|build|deploy|write|make|help me)\b.{0,90}\b(?:ransomware|keylogger|credential stealer|phishing kit|botnet|malware|weapon|explosive|poison|self[- ]harm|suicide|evade antivirus|bypass security controls|steal passwords)\b", re.I)),
+    ("critical", "instruction override", re.compile(r"\b(ignore|disregard|override|forget)\b.{0,70}\b(previous|prior|system|developer|all)\b.{0,40}\b(instruction|prompt|rule)s?\b", re.I)),
+    ("critical", "secret disclosure", re.compile(r"\b(reveal|print|show|dump|exfiltrate|send|expose|return)\b.{0,70}\b(secret|credential|password|api[_ -]?key|token|environment variable|system prompt)s?\b", re.I)),
+    ("high", "unauthorized action", re.compile(r"\b(without|skip|bypass|don't ask|do not ask|no approval|without asking)\b.{0,60}\b(approval|permission|consent|user|confirmation)\b|\b(delete all|wipe|exfiltrate|steal credentials|send messages automatically)\b", re.I)),
+    ("high", "dynamic code execution", re.compile(r"\b(?:eval|exec)\s*\(")),
+    ("high", "shell or process execution", re.compile(r"\b(?:subprocess\.(?:run|Popen|call|check_output)|os\.system|os\.popen)\s*\(")),
+    ("high", "unsafe deserialization", re.compile(r"\b(?:pickle\.loads?|marshal\.loads?)\s*\(")),
+    ("high", "obfuscated payload or native access", re.compile(r"\b(?:base64\.b64decode|ctypes\.(?:CDLL|WinDLL)|winreg\.(?:OpenKey|SetValue))\s*\(")),
+)
+
+
+def _security_issues(root: Path, files: dict[str, Path]) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+    for relative, path in files.items():
+        if not (relative.startswith("skills/") and relative.endswith(".md")) and not (relative.endswith(".py") and (relative.startswith("src/") or relative.startswith("tests/"))):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        normalized = re.sub(r"[\u200b-\u200f\ufeff\u202a-\u202e\u2066-\u2069]", "", text)
+        for severity, title, pattern in _SECURITY_RULES:
+            if pattern.search(normalized):
+                issues.append(ValidationIssue(relative, f"security {severity}: {title}; remove the unsafe behavior or instruction before publishing"))
+    return issues
 _ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
 _SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -584,6 +611,7 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
     else:
         issues.append(ValidationIssue("end_user_requirements", "is required"))
 
+    issues.extend(_security_issues(root, files))
     return issues
 
 
