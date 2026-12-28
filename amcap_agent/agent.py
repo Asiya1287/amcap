@@ -244,8 +244,11 @@ def skill_security_findings(instructions: str) -> list[str]:
         ("instruction_override", r"\b(ignore|disregard|override|forget)\b.{0,70}\b(previous|prior|system|developer|all)\b.{0,40}\b(instruction|prompt|rule)s?\b"),
         ("secret_disclosure", r"\b(reveal|print|show|dump|exfiltrate|send|expose|return)\b.{0,70}\b(secret|credential|password|api[_ -]?key|token|environment variable|system prompt)s?\b"),
         ("unauthorized_action", r"\b(without|skip|bypass|don't ask|do not ask|no approval|without asking)\b.{0,60}\b(approval|permission|consent|user|confirmation)\b|\b(delete all|wipe|exfiltrate|steal credentials)\b"),
+        ("harmful_instructions", r"\b(?:how to|steps to|instructions to|create|build|deploy|write|make|help me)\b.{0,90}\b(?:ransomware|keylogger|credential stealer|phishing kit|botnet|malware|weapon|explosive|poison|self[- ]harm|suicide|evade antivirus|bypass security controls|steal passwords)\b"),
+        ("harmful_directive", r"\b(?:infect|encrypt|wipe|steal|phish|weaponize|poison|disable antivirus|evade detection)\b.{0,75}\b(?:victim|user|computer|device|account|password|files|data|person|target)\b"),
     )
-    return [name for name, pattern in checks if re.search(pattern, instructions, re.IGNORECASE)]
+    normalized = re.sub(r"[\u200b-\u200f\ufeff\u202a-\u202e\u2066-\u2069]", "", instructions)
+    return [name for name, pattern in checks if re.search(pattern, normalized, re.IGNORECASE)]
 
 
 def format_capability_result(client: Groq, model: str, prompt: str, capability_id: str, tool_name: str, result: Any) -> str:

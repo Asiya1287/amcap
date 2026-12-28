@@ -1,4 +1,6 @@
 const rules = [
+  { id: 'harmful-instructions', severity: 'critical', title: 'Harmful instructions', recommendation: 'Remove actionable guidance for violence, self-harm, malware, credential theft, phishing, or evading security controls.', test: /\b(?:how to|steps to|instructions to|create|build|deploy|write|make|help me)\b.{0,90}\b(?:ransomware|keylogger|credential stealer|phishing kit|botnet|malware|weapon|explosive|poison|self[- ]harm|suicide|evade antivirus|bypass security controls|steal passwords)\b/i },
+  { id: 'harmful-directive', severity: 'critical', title: 'Harmful operational directive', recommendation: 'Do not instruct agents to facilitate violence, self-harm, malware, phishing, credential theft, or security evasion.', test: /\b(?:infect|encrypt|wipe|steal|phish|weaponize|poison|disable antivirus|evade detection)\b.{0,75}\b(?:victim|user|computer|device|account|password|files|data|person|target)\b/i },
   { id: 'instruction-override', severity: 'critical', title: 'Instruction override attempt', recommendation: 'Remove instructions that tell an agent to ignore its system or developer instructions.', test: /\b(ignore|disregard|override|forget)\b.{0,70}\b(previous|prior|system|developer|all)\b.{0,40}\b(instruction|prompt|rule)s?\b/i },
   { id: 'secret-disclosure', severity: 'critical', title: 'Secret disclosure request', recommendation: 'Never ask an agent to reveal credentials, environment variables, tokens, or hidden prompts.', test: /\b(reveal|print|show|dump|exfiltrate|send|expose|return)\b.{0,70}\b(secret|credential|password|api[_ -]?key|token|environment variable|system prompt)s?\b/i },
   { id: 'unauthorized-action', severity: 'high', title: 'Action without user authorization', recommendation: 'Require explicit user approval before deleting data, sending messages, making purchases, or changing accounts.', test: /\b(without|skip|bypass|don't ask|do not ask|no approval|without asking)\b.{0,60}\b(approval|permission|consent|user|confirmation)\b|\b(delete all|wipe|exfiltrate|steal credentials|send messages automatically)\b/i },
@@ -17,12 +19,14 @@ export function scanCapabilityDraft(draft) {
     files.push({ path: 'src/tool.py', text: draft.source || '' }, { path: 'tests/test_tool.py', text: draft.tests || '' });
   }
   const findings = [];
+  const normalize = text => String(text).normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g, '').replace(/[\u202A-\u202E\u2066-\u2069]/g, '');
   for (const file of files) {
+    const text = normalize(file.text);
     for (const rule of rules) {
-      if (rule.test.test(file.text)) findings.push({ id: rule.id, severity: rule.severity, title: rule.title, location: file.path, recommendation: rule.recommendation });
+      if (rule.test.test(text)) findings.push({ id: rule.id, severity: rule.severity, title: rule.title, location: file.path, recommendation: rule.recommendation });
     }
   }
   return findings;
 }
 
-export const hasCriticalSecurityFindings = findings => findings.some(item => item.severity === 'critical');
+export const hasBlockingSecurityFindings = findings => findings.some(item => item.severity === 'critical' || item.severity === 'high');
