@@ -347,13 +347,6 @@ def _build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--registry-url")
     _add_json(doctor)
 
-    studio = commands.add_parser("studio", help="open the local Web Studio")
-    studio.add_argument("serve", choices=("serve",))
-    studio.add_argument("--data-dir", type=Path, default=_default_data_dir())
-    studio.add_argument("--registry-url")
-    studio.add_argument("--agent-url", help="optional local agent endpoint to show in Studio")
-    studio.add_argument("--host", default="127.0.0.1")
-    studio.add_argument("--port", type=int, default=8766)
     return parser
 
 
@@ -552,7 +545,7 @@ def _run(args: argparse.Namespace) -> int:
         _emit(result, as_json=args.json)
         return 0
 
-    if args.command in {"install", "list", "uninstall", "env", "mcp", "doctor", "studio"}:
+    if args.command in {"install", "list", "uninstall", "env", "mcp", "doctor"}:
         runtime = CapabilityRuntime(data_dir / "runtime")
     if args.command == "install":
         env_values = _parse_env_values(args.env)
@@ -659,12 +652,6 @@ def _run(args: argparse.Namespace) -> int:
         result["ok"] = result["python_ok"] and result["data_dir_writable"]
         _emit(result, as_json=args.json)
         return 0 if result["ok"] else 1
-    if args.command == "studio":
-        from .studio import serve_studio
-
-        print(f"Capability Studio listening on http://{args.host}:{args.port}", file=sys.stderr)
-        serve_studio(args.host, args.port, registry_url, runtime, args.agent_url)
-        return 0
     raise ValueError(f"unsupported command {args.command}")
 
 

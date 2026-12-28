@@ -9,3 +9,7 @@ registry-data/
 *.egg-info/
 .env
 !.env.example
+
+node_modules/
+.npm-cache/
+dist/
