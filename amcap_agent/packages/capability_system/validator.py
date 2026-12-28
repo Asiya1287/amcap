@@ -29,6 +29,7 @@ _TOP_LEVEL = {
     "version",
     "description",
     "license",
+    "tags",
     "skills",
     "tools",
     "runtime",
@@ -336,7 +337,7 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
     _check_unicode_scalars(manifest, "capability.json", issues)
     _exact_keys(manifest, _TOP_LEVEL, "capability.json", issues)
     for required in _TOP_LEVEL:
-        if required not in manifest:
+        if required not in manifest and required != "tags":
             issues.append(ValidationIssue("capability.json", f"missing required field {required!r}"))
 
     if manifest.get("format_version") != "1.0":
@@ -350,6 +351,11 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
             _string(manifest[field], field, issues)
     if isinstance(manifest.get("license"), str) and not _LICENSE_RE.fullmatch(manifest["license"]):
         issues.append(ValidationIssue("license", "must be an SPDX identifier or LicenseRef-*"))
+    tags = manifest.get("tags", [])
+    if not isinstance(tags, list) or any(not isinstance(tag, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", tag) for tag in tags):
+        issues.append(ValidationIssue("tags", "must be lowercase tag identifiers"))
+    elif len(set(tags)) != len(tags):
+        issues.append(ValidationIssue("tags", "must not contain duplicates"))
     if isinstance(manifest.get("version"), str) and not _SEMVER_RE.fullmatch(manifest["version"]):
         issues.append(ValidationIssue("version", "must be a semantic version in MAJOR.MINOR.PATCH form"))
     elif "version" in manifest:

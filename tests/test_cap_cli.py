@@ -33,6 +33,21 @@ def test_env_parse_errors_do_not_echo_secret_values() -> None:
     assert hidden_value not in str(raised.value)
 
 
+def test_cli_test_runs_plain_pytest_functions_without_pytest(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert invoke(monkeypatch, ["init", "CLI Fallback", "--json"]) == 0
+    capsys.readouterr()
+    package = tmp_path / "cli-fallback"
+    (package / "tests" / "test_tool.py").write_text(
+        "def test_plain_assertion():\n    assert 2 + 2 == 4\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(cap_cli.importlib.util, "find_spec", lambda _name: None)
+
+    assert invoke(monkeypatch, ["test", str(package), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["tests"] == "passed"
+
+
 def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     registry = Registry(tmp_path / "registry.sqlite3", tmp_path / "registry-storage")

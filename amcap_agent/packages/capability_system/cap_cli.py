@@ -356,7 +356,26 @@ def _run(args: argparse.Namespace) -> int:
         if not tests_dir.is_dir() or not any(tests_dir.glob("test*.py")):
             _emit({"valid": True, "tests": "none"}, as_json=args.json, human="package is valid; no package tests found")
             return 0
-        result = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=args.directory, check=False)
+        if importlib.util.find_spec("pytest") is not None:
+            command = [sys.executable, "-m", "pytest", "-q", "tests"]
+        else:
+            runner = (
+                "import inspect, runpy, sys, unittest\n"
+                "namespace = runpy.run_path('tests/test_tool.py')\n"
+                "suite = unittest.TestSuite()\n"
+                "loader = unittest.TestLoader()\n"
+                "for name, value in namespace.items():\n"
+                "    if inspect.isclass(value) and issubclass(value, unittest.TestCase) and value is not unittest.TestCase:\n"
+                "        suite.addTests(loader.loadTestsFromTestCase(value))\n"
+                "    elif name.startswith('test_') and callable(value):\n"
+                "        if inspect.signature(value).parameters:\n"
+                "            raise RuntimeError(f'{name} uses fixtures; install pytest to run this test')\n"
+                "        suite.addTest(unittest.FunctionTestCase(value, description=name))\n"
+                "result = unittest.TextTestRunner(verbosity=2).run(suite)\n"
+                "sys.exit(0 if result.wasSuccessful() else 1)\n"
+            )
+            command = [sys.executable, "-c", runner]
+        result = subprocess.run(command, cwd=args.directory, check=False)
         _emit({"valid": True, "tests": "passed" if result.returncode == 0 else "failed", "return_code": result.returncode}, as_json=args.json)
         return result.returncode
 

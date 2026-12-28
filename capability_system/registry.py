@@ -435,8 +435,8 @@ class Registry:
         where: list[str] = []
         parameters: list[Any] = []
         if query:
-            where.append("(c.id LIKE ? ESCAPE '\\' OR v.name LIKE ? ESCAPE '\\' OR v.description LIKE ? ESCAPE '\\')")
-            parameters.extend((pattern, pattern, pattern))
+            where.append("(c.id LIKE ? ESCAPE '\\' OR v.name LIKE ? ESCAPE '\\' OR v.description LIKE ? ESCAPE '\\' OR v.manifest_json LIKE ? ESCAPE '\\')")
+            parameters.extend((pattern, pattern, pattern, pattern))
         if publisher:
             where.append("p.username_norm = ?")
             parameters.append(publisher.casefold())
