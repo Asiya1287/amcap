@@ -303,6 +303,19 @@ def _build_parser() -> argparse.ArgumentParser:
     install.add_argument("--registry-url")
     _add_json(install)
 
+    upgrade = commands.add_parser("upgrade", help="upgrade an installed capability to the latest registry version")
+    upgrade.add_argument("name")
+    upgrade.add_argument("--user")
+    upgrade.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    upgrade.add_argument("--dry-run", action="store_true")
+    upgrade_confirmation = upgrade.add_mutually_exclusive_group()
+    upgrade_confirmation.add_argument("--yes", action="store_true")
+    upgrade_confirmation.add_argument("--no-yes", action="store_true")
+    upgrade.add_argument("--data-dir", type=Path, default=_default_data_dir())
+    upgrade.add_argument("--registry-url")
+    upgrade.set_defaults(archive=None, allow_yanked=False, version=None)
+    _add_json(upgrade)
+
     listing = commands.add_parser("list", help="list one user's installed capabilities")
     listing.add_argument("--user")
     listing.add_argument("--data-dir", type=Path, default=_default_data_dir())
@@ -574,8 +587,12 @@ def _run(args: argparse.Namespace) -> int:
         _emit(result, as_json=args.json)
         return 0
 
-    if args.command in {"install", "list", "uninstall", "env", "mcp", "doctor"}:
+    if args.command in {"install", "upgrade", "list", "uninstall", "env", "mcp", "doctor"}:
         runtime = CapabilityRuntime(data_dir / "runtime")
+    if args.command == "upgrade":
+        if not any(item["id"] == args.name for item in runtime.list_installed(args.user)):
+            raise ValueError(f"{args.name!r} is not installed for {args.user}; use amcap install first")
+        args.command = "install"
     if args.command == "install":
         env_values = _parse_env_values(args.env)
         temporary: Path | None = None
