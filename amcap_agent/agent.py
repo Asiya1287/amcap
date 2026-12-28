@@ -42,26 +42,6 @@ def load_dotenv(path: Path) -> None:
             os.environ[key] = value
 
 
-def mode_from_env() -> str:
-    mode = os.environ.get("CAP_MODE", "auto").strip().casefold()
-    if mode not in {"auto", "manual"}:
-        raise ValueError("CAP_MODE must be auto or manual")
-    return mode
-
-
-def default_user_id(data_dir: Path) -> str:
-    configured = os.environ.get("CAP_USER_ID", "").strip()
-    if configured:
-        return configured
-    try:
-        config = json.loads((data_dir / "cli-config.json").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        config = {}
-    publisher = config.get("publisher") if isinstance(config, dict) else None
-    username = publisher.get("username") if isinstance(publisher, dict) else None
-    return username.strip() if isinstance(username, str) and username.strip() else "amcap-user"
-
-
 def registry_tool_catalog(manager: CapabilityManager, runtime: CapabilityRuntime, user_id: str, prompt: str) -> list[dict[str, Any]]:
     """Describe installed tools and matching registry tools for Groq planning."""
     candidates = manager.discover(prompt, limit=8)["items"]
@@ -221,16 +201,17 @@ def answer_conversationally(client: Groq, model: str, history: list[dict[str, st
     return response.choices[0].message.content or "I couldn't form a response."
 
 
-def approve_permissions(manifest: dict[str, Any]) -> tuple[str, ...]:
-    scopes = requested_permissions(manifest)
-    if not scopes:
-        return ()
-    print("Capability permission request:")
-    for scope in scopes:
-        print(f"  {scope}")
-    if not sys.stdin.isatty():
-        return ()
-    return tuple(scopes) if input("Grant these permissions? [y/N] ").strip().casefold() in {"y", "yes"} else ()
+def format_capability_result(client: Groq, model: str, prompt: str, capability_id: str, tool_name: str, result: Any) -> str:
+    """Turn structured tool data into a concise, useful developer-facing answer."""
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": "Present capability results clearly in concise Markdown. Explain the useful outcome first, include important file paths or values, and use short bullets when helpful. Do not show raw JSON unless the user explicitly asked for JSON. Do not claim actions or facts absent from the tool output."},
+            {"role": "user", "content": f"Task: {prompt}\nCapability: {capability_id}\nTool: {tool_name}\nStructured tool output:\n{json.dumps(result, ensure_ascii=False, default=str)}"},
+        ],
+        temperature=0.2,
+    )
+    return (response.choices[0].message.content or "").strip() or json.dumps(result, ensure_ascii=False, indent=2, default=str)
 
 
 def capability_acquire_and_execute(
@@ -249,91 +230,3 @@ def capability_acquire_and_execute(
             raise ValueError(f"Registry did not find capability {capability_id!r}")
         manager.install(capability_id)
     return manager.execute(capability_id, tool_name, args)
-
-
-def manual_execute(
-    manager: CapabilityManager,
-    runtime: CapabilityRuntime,
-    user_id: str,
-    capability_id: str,
-    tool_name: str,
-    args: dict[str, Any],
-) -> Any:
-    """Manual Mode: run installed local tools only and provide an install hint."""
-    installed = {item["id"] for item in runtime.list_installed(user_id)}
-    if capability_id not in installed:
-        raise ValueError(
-            f"Capability {capability_id!r} is not installed for user {user_id!r}. "
-            f"Install it with: amcap install {capability_id} --user {user_id}"
-        )
-    return manager.execute(capability_id, tool_name, args)
-
-
-def main() -> int:
-    load_dotenv(ROOT / ".env")
-    api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
-        print("Set GROQ_API_KEY in .env before starting the agent.", file=sys.stderr)
-        return 2
-    try:
-        mode = mode_from_env()
-        registry_url = os.environ.get("CAP_REGISTRY_URL", "http://127.0.0.1:8765").rstrip("/")
-        model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-        client = Groq(api_key=api_key)
-        data_dir = Path(os.environ.get("CAP_DATA_DIR", "")).expanduser() if os.environ.get("CAP_DATA_DIR", "").strip() else Path.cwd() / ".cap_data"
-        user_id = default_user_id(data_dir)
-        runtime = CapabilityRuntime(data_dir / "runtime")
-        manager = CapabilityManager(runtime, user_id, mode=mode, registry_url=registry_url, permission_approver=approve_permissions)
-        print(f"amcap agent · {mode} mode · {registry_url if mode == 'auto' else 'local tools only'}")
-        print("Ask a question or request a task. Type /quit to exit, /mode auto|manual to switch.")
-        history: list[dict[str, str]] = []
-        while True:
-            try:
-                prompt = input("\nYou> ").strip()
-            except EOFError:
-                print()
-                return 0
-            if not prompt:
-                continue
-            if prompt.casefold() in {"/quit", "/exit", "quit", "exit"}:
-                return 0
-            if prompt.startswith("/mode "):
-                selected = prompt.split(maxsplit=1)[1].strip().casefold()
-                if selected not in {"auto", "manual"}:
-                    print("Use /mode auto or /mode manual")
-                    continue
-                mode = selected
-                manager = CapabilityManager(runtime, user_id, mode=mode, registry_url=registry_url, permission_approver=approve_permissions)
-                print(f"Mode set to {mode}.")
-                continue
-
-            history.append({"role": "user", "content": prompt})
-            try:
-                catalog = registry_tool_catalog(manager, runtime, user_id, prompt)
-                plan = repair_capability_plan(plan_turn(client, model, history, catalog, mode), catalog, prompt)
-                if not plan["needs_capability"]:
-                    reply = answer_conversationally(client, model, history)
-                elif mode == "manual":
-                    if not plan.get("capability_id") or not plan.get("tool_name"):
-                        reply = f"No pre-installed capability matches that request. Install one first with: amcap install <capability-id> --user {user_id}"
-                    else:
-                        value = manual_execute(manager, runtime, user_id, plan["capability_id"], plan["tool_name"], plan.get("args", {}))
-                        reply = json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2)
-                else:
-                    if not plan.get("capability_id") or not plan.get("tool_name"):
-                        reply = f"No registry capability matched that request. Check CAP_REGISTRY_URL ({registry_url}) or install a capability with amcap install <capability-id> --user {user_id}."
-                    else:
-                        value = capability_acquire_and_execute(manager, runtime, user_id, plan["capability_id"], plan["tool_name"], plan.get("args", {}))
-                        reply = json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2)
-            except Exception as exc:
-                reply = f"I couldn't complete that request: {exc}"
-            print(f"\nAgent> {reply}")
-            history.append({"role": "assistant", "content": reply})
-            history = history[-20:]
-    except Exception as exc:
-        print(f"amcap agent: {exc}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

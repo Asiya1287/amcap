@@ -1,0 +1,246 @@
+"""Local HTTP API for the AMCAP agent playground."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from collections.abc import Mapping
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from capability_system import CapabilityManager, CapabilityRuntime, requested_permissions
+from amcap_agent.agent import (
+    ROOT, Groq, answer_conversationally, capability_acquire_and_execute, format_capability_result,
+    load_dotenv, plan_turn, registry_tool_catalog,
+    repair_capability_plan,
+)
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    api_key: str
+    data_dir: Path
+    registry_url: str
+    model: str
+    host: str
+    port: int
+
+
+def settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
+    """Resolve Agent API settings, with stable project-relative path defaults."""
+    source = os.environ if env is None else env
+    raw_data_dir = source.get("CAP_DATA_DIR", "").strip()
+    data_dir = Path(raw_data_dir).expanduser() if raw_data_dir else ROOT.parent / ".cap_data"
+    if not data_dir.is_absolute():
+        data_dir = ROOT.parent / data_dir
+    registry_url = source.get("CAP_REGISTRY_URL", "http://127.0.0.1:8765").strip().rstrip("/")
+    if not registry_url:
+        registry_url = "http://127.0.0.1:8765"
+    try:
+        port = int(source.get("CAP_AGENT_PORT", "8001"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("CAP_AGENT_PORT must be an integer between 1 and 65535") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("CAP_AGENT_PORT must be an integer between 1 and 65535")
+    return AgentSettings(
+        api_key=source.get("GROQ_API_KEY", "").strip(),
+        data_dir=data_dir.resolve(),
+        registry_url=registry_url,
+        model=source.get("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b",
+        host=source.get("CAP_AGENT_HOST", "127.0.0.1").strip() or "127.0.0.1",
+        port=port,
+    )
+
+
+def load_agent_environment(project_root: Path = ROOT.parent, agent_root: Path = ROOT) -> None:
+    """Load the project .env first, then the agent-local fallback without overriding process env."""
+    load_dotenv(project_root / ".env")
+    load_dotenv(agent_root / ".env")
+
+
+class AgentRuntime:
+    def __init__(self, runtime: CapabilityRuntime, client: Any, model: str, registry_url: str):
+        self.runtime, self.client, self.model, self.registry_url = runtime, client, model, registry_url.rstrip("/")
+        self.lock = threading.RLock()
+        self.tasks: dict[str, dict[str, Any]] = {}
+        self.approvals: dict[str, dict[str, Any]] = {}
+        self.condition = threading.Condition(self.lock)
+
+    def submit(self, user_id: str, prompt: str, auto_approve: bool) -> dict[str, Any]:
+        task_id = uuid.uuid4().hex
+        task = {"id": task_id, "user_id": user_id, "prompt": prompt, "status": "queued", "result": None, "tool_output": None, "error": None, "logs": [], "created_at": time.time()}
+        with self.lock:
+            self.tasks[task_id] = task
+            self._log(task_id, "Task submitted. Preparing to inspect available capabilities.", "info")
+        threading.Thread(target=self._run, args=(task_id, user_id, prompt, auto_approve), daemon=True).start()
+        return {k: task[k] for k in ("id", "user_id", "status", "created_at")}
+
+    def _log(self, task_id: str, message: str, level: str = "info") -> None:
+        with self.lock:
+            task = self.tasks.get(task_id)
+            if task is not None:
+                task["logs"].append({"at": time.time(), "level": level, "message": message})
+
+    def _run(self, task_id: str, user_id: str, prompt: str, auto_approve: bool) -> None:
+        def approve(manifest: dict[str, Any] | None) -> tuple[str, ...]:
+            scopes = tuple(requested_permissions(manifest or {}))
+            if auto_approve or not scopes:
+                return scopes
+            self._log(task_id, "Capability requested permissions. Waiting for your decision.", "warning")
+            request_id = uuid.uuid4().hex
+            request = {"id": request_id, "task_id": task_id, "user_id": user_id, "capability_id": (manifest or {}).get("id"), "permissions": list(scopes), "status": "pending", "decision": None}
+            with self.condition:
+                self.approvals[request_id] = request
+                self.tasks[task_id]["status"] = "waiting_approval"
+                self.condition.notify_all()
+                self.condition.wait_for(lambda: request["decision"] is not None, timeout=300)
+                if request["decision"] is None or request["decision"]["decision"] != "approve":
+                    request["status"] = "rejected"
+                    raise PermissionError("permission request was rejected or expired")
+                selected = request["decision"].get("permissions", list(scopes))
+                return tuple(scope for scope in scopes if scope in selected)
+        try:
+            with self.lock:
+                self.tasks[task_id]["status"] = "running"
+            self._log(task_id, "Searching installed capabilities and the registry.")
+            manager = CapabilityManager(self.runtime, user_id, mode="auto", registry_url=self.registry_url, permission_approver=approve)
+            history = [{"role": "user", "content": prompt}]
+            catalog = registry_tool_catalog(manager, self.runtime, user_id, prompt)
+            self._log(task_id, f"Found {len(catalog)} relevant capability candidate{'s' if len(catalog) != 1 else ''}.")
+            plan = repair_capability_plan(plan_turn(self.client, self.model, history, catalog, "auto"), catalog, prompt)
+            if not plan["needs_capability"]:
+                self._log(task_id, "Decision: no capability needed. Answering conversationally.")
+                result: Any = answer_conversationally(self.client, self.model, history)
+            elif not plan.get("capability_id") or not plan.get("tool_name"):
+                self._log(task_id, "Decision: a capability is needed, but no matching registry tool was found.", "warning")
+                result = f"No registry capability matched. Check {self.registry_url} or publish a matching capability."
+            else:
+                capability_id, tool_name = plan["capability_id"], plan["tool_name"]
+                installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
+                self._log(task_id, f"Decision: use {capability_id} · {tool_name}.")
+                self._log(task_id, "Capability is already installed." if installed else f"Installing {capability_id} and its declared dependencies.")
+                self._log(task_id, f"Running {tool_name} with the planned inputs.")
+                result = capability_acquire_and_execute(manager, self.runtime, user_id, capability_id, tool_name, plan.get("args", {}))
+                tool_output = result
+                try:
+                    result = format_capability_result(self.client, self.model, prompt, capability_id, tool_name, tool_output)
+                except Exception:
+                    result = json.dumps(tool_output, ensure_ascii=False, indent=2, default=str) if not isinstance(tool_output, str) else tool_output
+                with self.lock:
+                    self.tasks[task_id]["tool_output"] = tool_output
+                self._log(task_id, "Capability finished. Formatted the result for display.")
+            with self.lock:
+                self.tasks[task_id].update(status="completed", result=result)
+            self._log(task_id, "Task completed.", "success")
+        except Exception as exc:
+            with self.lock:
+                self.tasks[task_id].update(status="failed", error=str(exc))
+            self._log(task_id, f"Task failed: {exc}", "error")
+
+    def decide(self, request_id: str, decision: str, permissions: list[str] | None) -> dict[str, Any] | None:
+        with self.condition:
+            request = self.approvals.get(request_id)
+            if request is None or request["status"] != "pending":
+                return None
+            allowed = set(request["permissions"])
+            selected = permissions if permissions is not None else request["permissions"]
+            if not isinstance(selected, list) or any(item not in allowed for item in selected):
+                raise ValueError("permissions must be selected from the requested scopes")
+            request["decision"] = {"decision": decision, "permissions": selected}
+            request["status"] = "approved" if decision == "approve" else "rejected"
+            self.condition.notify_all()
+            return {k: v for k, v in request.items() if k != "decision"}
+
+
+def make_handler(service: AgentRuntime):
+    class Handler(BaseHTTPRequestHandler):
+        def _json(self, status: int, payload: Any) -> None:
+            data = json.dumps(payload, ensure_ascii=False).encode()
+            self.send_response(status); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data)))
+            origin = self.headers.get("Origin", "")
+            parsed_origin = urlparse(origin)
+            try:
+                trusted_origin = parsed_origin.scheme == "http" and parsed_origin.hostname in {"localhost", "127.0.0.1"} and parsed_origin.port == 5173
+            except ValueError:
+                trusted_origin = False
+            if trusted_origin:
+                self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); self.end_headers(); self.wfile.write(data)
+        def do_OPTIONS(self): self._json(204, {})
+        def do_GET(self):
+            parsed = urlparse(self.path); query = parse_qs(parsed.query)
+            if parsed.path == "/v1/tasks":
+                with service.lock:
+                    rows = [dict(x) for x in service.tasks.values() if not query.get("user_id") or x["user_id"] == query["user_id"][0]]
+                self._json(200, {"items": rows}); return
+            if parsed.path == "/v1/approvals":
+                with service.lock: rows = [{k:v for k,v in x.items() if k != "decision"} for x in service.approvals.values() if x["status"] == "pending"]
+                self._json(200, {"items": rows}); return
+            if parsed.path == "/v1/secrets":
+                user = (query.get("user_id") or [""])[0]
+                if not user: self._json(400, {"error":"user_id is required"}); return
+                self._json(200, {"user_id":user,"keys":service.runtime.list_user_environment(user)}); return
+            if parsed.path == "/v1/default-secrets":
+                capability = (query.get("capability_id") or [""])[0]
+                if not capability: self._json(400, {"error":"capability_id is required"}); return
+                self._json(200, {"capability_id":capability,"keys":service.runtime.list_local_default_secrets(capability)}); return
+            self._json(404, {"error":"not found"})
+        def do_POST(self):
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if size < 1 or size > 1_000_000: raise ValueError("request body is empty or too large")
+                body = json.loads(self.rfile.read(size))
+                path = urlparse(self.path).path
+                if path == "/v1/tasks":
+                    user, prompt, auto = body.get("user_id"), body.get("prompt"), body.get("auto_approve", False)
+                    if not isinstance(user,str) or not user.strip() or not isinstance(prompt,str) or not prompt.strip() or not isinstance(auto,bool): raise ValueError("user_id, prompt, and boolean auto_approve are required")
+                    self._json(202, service.submit(user.strip(),prompt.strip(),auto)); return
+                if path == "/v1/secrets":
+                    user, name, value = body.get("user_id"), body.get("name"), body.get("value")
+                    if not isinstance(user,str) or not user or not isinstance(name,str) or not isinstance(value,str): raise ValueError("user_id, name, and value are required")
+                    capability = body.get("capability_id")
+                    if capability: service.runtime.set_secret(user, capability, name, value)
+                    else: service.runtime.set_user_environment(user, name, value)
+                    self._json(201, {"stored":True,"user_id":user,"name":name,"capability_id":capability or "*"}); return
+                if path == "/v1/default-secrets":
+                    capability, name, value = body.get("capability_id"), body.get("name"), body.get("value")
+                    if not isinstance(capability,str) or not capability or not isinstance(name,str) or not isinstance(value,str): raise ValueError("capability_id, name, and value are required")
+                    service.runtime.set_local_default_secret(capability, name, value)
+                    self._json(201, {"stored":True,"capability_id":capability,"name":name}); return
+                if path == "/v1/default-secrets/delete":
+                    capability, name = body.get("capability_id"), body.get("name")
+                    if not isinstance(capability,str) or not capability or not isinstance(name,str) or not name: raise ValueError("capability_id and name are required")
+                    service.runtime.delete_local_default_secret(capability, name)
+                    self._json(200, {"deleted":True,"capability_id":capability,"name":name}); return
+                if path.startswith("/v1/approvals/") and path.endswith("/decision"):
+                    request_id = path.split("/")[3]; decision = body.get("decision")
+                    if decision not in {"approve","reject"}: raise ValueError("decision must be approve or reject")
+                    result = service.decide(request_id,decision,body.get("permissions"))
+                    self._json(200 if result else 404, result or {"error":"pending approval not found"}); return
+                self._json(404,{"error":"not found"})
+            except Exception as exc: self._json(400,{"error":str(exc)})
+        def log_message(self, *_args): pass
+    return Handler
+
+
+def main() -> int:
+    load_agent_environment()
+    settings = settings_from_env()
+    if not settings.api_key:
+        print("Set GROQ_API_KEY in amcap_agent/.env before starting the Agent API.", file=sys.stderr); return 2
+    service = AgentRuntime(CapabilityRuntime(settings.data_dir / "runtime"), Groq(api_key=settings.api_key), settings.model, settings.registry_url)
+    server = ThreadingHTTPServer((settings.host, settings.port), make_handler(service))
+    print(f"AMCAP Agent API listening on http://{settings.host}:{settings.port}")
+    try: server.serve_forever()
+    except KeyboardInterrupt: return 0
+    finally: server.server_close()
+    return 0
+
+
+if __name__ == "__main__": raise SystemExit(main())

@@ -24,6 +24,15 @@ def invoke(monkeypatch, argv: list[str]) -> int:
     return cap_cli.main()
 
 
+def test_env_parse_errors_do_not_echo_secret_values() -> None:
+    import pytest
+
+    hidden_value = "hidden-secret-value"
+    with pytest.raises(ValueError) as raised:
+        cap_cli._parse_env_values([hidden_value])
+    assert hidden_value not in str(raised.value)
+
+
 def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     registry = Registry(tmp_path / "registry.sqlite3", tmp_path / "registry-storage")
@@ -94,10 +103,26 @@ def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, mon
         identity = json.loads(capsys.readouterr().out)
         assert [item["id"] for item in identity["installed_capabilities"]] == ["echo-service"]
 
-        assert invoke(monkeypatch, ["env", "set", "SECOND=value", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["stored"] is True
+        cli_secret = "CLI_PRIVATE_VALUE"
+        assert invoke(monkeypatch, ["env", "set", f"SECOND={cli_secret}", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
+        set_output = capsys.readouterr().out
+        assert json.loads(set_output)["stored"] is True
+        assert cli_secret not in set_output
         assert invoke(monkeypatch, ["env", "list", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["keys"] == ["API_TOKEN", "SECOND"]
+        list_output = capsys.readouterr().out
+        assert json.loads(list_output)["keys"] == ["API_TOKEN", "SECOND"]
+        assert cli_secret not in list_output
+        local_default = "CLI_LOCAL_DEFAULT_PRIVATE"
+        assert invoke(monkeypatch, ["env", "default-set", "echo-service", f"API_TOKEN={local_default}", "--data-dir", str(data_dir), "--json"]) == 0
+        default_set_output = capsys.readouterr().out
+        assert json.loads(default_set_output)["stored"] is True
+        assert local_default not in default_set_output
+        assert invoke(monkeypatch, ["env", "default-list", "echo-service", "--data-dir", str(data_dir), "--json"]) == 0
+        default_list_output = capsys.readouterr().out
+        assert json.loads(default_list_output)["keys"] == ["API_TOKEN"]
+        assert local_default not in default_list_output
+        assert invoke(monkeypatch, ["env", "default-delete", "echo-service", "API_TOKEN", "--data-dir", str(data_dir), "--json"]) == 0
+        assert local_default not in capsys.readouterr().out
         assert invoke(monkeypatch, ["env", "delete", "SECOND", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["deleted"] is True
 

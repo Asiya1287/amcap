@@ -95,7 +95,7 @@ class CapabilityManager:
             if archive_path is None:
                 downloaded, manifest = self._download_registry_archive(capability_id, version)
                 archive_path = downloaded
-            elif self.permission_approver is not None:
+            if self.permission_approver is not None and not manifest:
                 manifest = self._read_manifest(Path(archive_path))
             if approved_permissions is None:
                 approved_permissions = self.permission_approver(manifest) if manifest and self.permission_approver else ()

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Mapping, Protocol
+from typing import Any, Iterable, Mapping, Protocol
 
 from .archive import ArchiveLimits, PackageError, extract_package
 from .structured import normalize_tool_output, validate_tool_input
@@ -98,6 +98,7 @@ class ExecutionPlan:
     dependencies: tuple[str, ...]
     environment: Mapping[str, str] = field(repr=False)
     effective_permissions: tuple[str, ...]
+    private_environment: Mapping[str, str] = field(default_factory=dict, repr=False)
 
 
 class WindowsDPAPIProtector:
@@ -199,6 +200,9 @@ def _user_key(user_id: str) -> str:
     except UnicodeEncodeError as exc:
         raise RuntimePolicyError("user id contains invalid Unicode") from exc
     return hashlib.sha256(encoded).hexdigest()
+
+
+_LOCAL_DEFAULT_KEY = hashlib.sha256(b"capability-system/local-default-secrets/v1").hexdigest()
 
 
 def _reserved_environment_name(name: str) -> bool:
@@ -317,6 +321,23 @@ def _default_to_environment_string(value: Any) -> str | None:
     if isinstance(value, float):
         return json.dumps(value, allow_nan=False, separators=(",", ":"))
     return str(value)
+
+
+def _redact_private_values(value: Any, private_values: Iterable[str]) -> Any:
+    replacements = sorted({item for item in private_values if item}, key=len, reverse=True)
+    if isinstance(value, str):
+        for secret in replacements:
+            value = value.replace(secret, "[REDACTED]")
+        return value
+    if isinstance(value, list):
+        return [_redact_private_values(item, replacements) for item in value]
+    if isinstance(value, dict):
+        safe = {}
+        for key, item in value.items():
+            safe_key = _redact_private_values(key, replacements) if isinstance(key, str) else key
+            safe[safe_key] = _redact_private_values(item, replacements)
+        return safe
+    return value
 
 
 class CapabilityRuntime:
@@ -705,6 +726,7 @@ class CapabilityRuntime:
         value: str,
         *,
         require_grant: bool,
+        user_key: str | None = None,
     ) -> None:
         if self.secret_protector is None:
             raise RuntimePolicyError("a host secret protector is required to store user secrets")
@@ -716,7 +738,7 @@ class CapabilityRuntime:
             plaintext = value.encode("utf-8")
         except UnicodeEncodeError as exc:
             raise RuntimePolicyError("secret contains invalid Unicode") from exc
-        key = _user_key(user_id)
+        key = user_key or _user_key(user_id)
         secret_scope = _scope("environment.read", env_name)
         entropy = self._secret_entropy(key, capability_id, env_name)
         try:
@@ -748,6 +770,33 @@ class CapabilityRuntime:
     def set_user_environment(self, user_id: str, env_name: str, value: str) -> None:
         """Store an encrypted per-user value, exposed only to explicitly granted capabilities."""
         self._store_secret(user_id, "*", env_name, value, require_grant=False)
+
+    def set_local_default_secret(self, capability_id: str, env_name: str, value: str) -> None:
+        """Store an encrypted host-local fallback for one capability and environment key."""
+        self._store_secret("", capability_id, env_name, value, require_grant=False, user_key=_LOCAL_DEFAULT_KEY)
+
+    def list_local_default_secrets(self, capability_id: str) -> list[str]:
+        key = _LOCAL_DEFAULT_KEY
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT env_name FROM user_secrets WHERE user_key = ? AND capability_id = ? ORDER BY env_name",
+                (key, capability_id),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [row["env_name"] for row in rows]
+
+    def delete_local_default_secret(self, capability_id: str, env_name: str) -> None:
+        key = _LOCAL_DEFAULT_KEY
+        connection = self._connect()
+        try:
+            connection.execute(
+                "DELETE FROM user_secrets WHERE user_key = ? AND capability_id = ? AND env_name = ?",
+                (key, capability_id, env_name),
+            )
+        finally:
+            connection.close()
 
     def list_user_environment(self, user_id: str) -> list[str]:
         key = _user_key(user_id)
@@ -868,7 +917,10 @@ class CapabilityRuntime:
             if _split_scope(permission)[0] == "environment.read"
         }
         defaults = manifest.get("environment_defaults", {})
-        secrets = self._read_secrets(key, capability_id, allowed_env)
+        secrets = self._read_secrets(
+            _LOCAL_DEFAULT_KEY, capability_id, allowed_env
+        )
+        secrets.update(self._read_secrets(key, capability_id, allowed_env))
         environment: dict[str, str] = {}
         for name in sorted(allowed_env):
             if _reserved_environment_name(name):
@@ -900,6 +952,7 @@ class CapabilityRuntime:
             dependencies=tuple(manifest["runtime"]["dependencies"]),
             environment=MappingProxyType(environment),
             effective_permissions=effective,
+            private_environment=MappingProxyType(secrets),
         )
 
     def execute_tool(self, user_id: str, capability_id: str, tool_name: str, tool_input: Any) -> Any:
@@ -907,8 +960,25 @@ class CapabilityRuntime:
             raise SandboxUnavailable("no sandbox executor is configured")
         plan = self.prepare_execution(user_id, capability_id, tool_name)
         structured_input = validate_tool_input(plan.input_schema, tool_input)
-        result = self.executor.execute(plan, structured_input)
-        return normalize_tool_output(result)
+        try:
+            result = self.executor.execute(plan, structured_input)
+        except Exception as exc:
+            # A tool may print an environment value and then fail. Redact
+            # captured diagnostics before they can reach API, CLI, or MCP callers.
+            private_values = plan.private_environment.values()
+            for attribute in ("message", "stdout", "stderr"):
+                value = getattr(exc, attribute, None)
+                if isinstance(value, str):
+                    try:
+                        setattr(exc, attribute, _redact_private_values(value, private_values))
+                    except (AttributeError, TypeError):
+                        pass
+            try:
+                exc.args = (_redact_private_values(str(exc), private_values),)
+            except (AttributeError, TypeError):
+                pass
+            raise
+        return _redact_private_values(normalize_tool_output(result), plan.private_environment.values())
 
     @staticmethod
     def _safe_installed_source(package_root: Path, relative_path: str) -> bool:

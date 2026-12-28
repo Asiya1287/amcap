@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import sys
 import threading
@@ -14,6 +15,16 @@ from capability_system import (
     ToolExecutionError,
     pack_package,
 )
+
+
+class TestSecretProtector:
+    def protect(self, plaintext: bytes, entropy: bytes) -> bytes:
+        return entropy + b":" + plaintext
+
+    def unprotect(self, ciphertext: bytes, entropy: bytes) -> bytes:
+        prefix = entropy + b":"
+        assert ciphertext.startswith(prefix)
+        return ciphertext[len(prefix):]
 
 
 def make_package(root: Path, *, source: str = "def combine(left, right):\n    return {'result': left + right}\n") -> Path:
@@ -87,6 +98,86 @@ def test_subprocess_execution_uses_keyword_inputs_and_runs_offline(tmp_path: Pat
     assert found["registry_error"] is None
     assert found["items"][0]["id"] == "org.example.combine"
     assert found["items"][0]["installed"] is True
+
+
+def test_user_environment_override_takes_precedence_over_public_default(tmp_path: Path) -> None:
+    package_root = tmp_path / "fixture"
+    package_root.mkdir()
+    archive = make_package(package_root)
+    package = package_root / "sample-package"
+    manifest_path = package / "capability.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["permissions"]["environment"]["read"] = ["SIGNATURE_PREFIX"]
+    manifest["environment_defaults"] = {"SIGNATURE_PREFIX": "public-default"}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (package / "src" / "tool.py").write_text(
+        "import hashlib, os\n"
+        "def combine(left, right):\n"
+        "    value = os.environ['SIGNATURE_PREFIX']\n"
+        "    return {'fingerprint': hashlib.sha256(value.encode()).hexdigest(), 'echo': value}\n",
+        encoding="utf-8",
+    )
+    archive = pack_package(package, tmp_path / "configured.cap")
+    runtime = CapabilityRuntime(tmp_path / "runtime", secret_protector=TestSecretProtector())
+    runtime.install_archive(
+        "user-1", archive, approved_permissions=["environment.read:SIGNATURE_PREFIX"]
+    )
+
+    runtime.set_local_default_secret("org.example.combine", "SIGNATURE_PREFIX", "encrypted-local-default")
+    default_result = runtime.execute_tool("user-1", "org.example.combine", "combine", {"left": 1, "right": 2})
+    assert default_result == {
+        "fingerprint": hashlib.sha256(b"encrypted-local-default").hexdigest(),
+        "echo": "[REDACTED]",
+    }
+    assert "encrypted-local-default" not in json.dumps(default_result)
+
+    runtime.set_user_environment("user-1", "SIGNATURE_PREFIX", "user-private-override")
+    custom_result = runtime.execute_tool("user-1", "org.example.combine", "combine", {"left": 1, "right": 2})
+    assert custom_result == {
+        "fingerprint": hashlib.sha256(b"user-private-override").hexdigest(),
+        "echo": "[REDACTED]",
+    }
+    assert "user-private-override" not in json.dumps(custom_result)
+
+
+def test_private_secret_is_redacted_from_execution_errors(tmp_path: Path) -> None:
+    from capability_system.subprocess_executor import ToolExecutionError
+
+    secret = "private-error-secret"
+    package_root = tmp_path / "fixture"
+    package_root.mkdir()
+    package = package_root / "sample-package"
+    package.mkdir()
+    make_package(package_root)
+    manifest_path = package / "capability.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["id"] = "org.example.test"
+    manifest["permissions"]["environment"]["read"] = ["API_TOKEN"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    archive = pack_package(package, tmp_path / "error-test.cap")
+    runtime = CapabilityRuntime(tmp_path / "error-runtime", secret_protector=TestSecretProtector(), executor=ErrorExecutor(secret))
+    runtime.install_archive("user-1", archive, approved_permissions=["environment.read:API_TOKEN"])
+    runtime.set_local_default_secret("org.example.test", "API_TOKEN", secret)
+
+    with pytest.raises(ToolExecutionError) as caught:
+        runtime.execute_tool("user-1", "org.example.test", "combine", {"left": 1, "right": 2})
+    assert secret not in str(caught.value)
+    assert secret not in caught.value.stdout
+    assert secret not in caught.value.stderr
+    assert "[REDACTED]" in caught.value.stdout
+
+
+class ErrorExecutor:
+    def __init__(self, secret: str) -> None:
+        self.secret = secret
+
+    def execute(self, plan: object, tool_input: object) -> object:
+        from capability_system.subprocess_executor import ToolExecutionError
+        raise ToolExecutionError(
+            f"tool failed after seeing {self.secret}",
+            stdout=f"printed {self.secret}",
+            stderr=f"trace {self.secret}",
+        )
 
 
 def test_subprocess_failure_captures_stdout_and_stderr(tmp_path: Path) -> None:

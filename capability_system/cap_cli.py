@@ -203,7 +203,7 @@ def _parse_env_values(values: list[str]) -> dict[str, str]:
     result: dict[str, str] = {}
     for item in values:
         if "=" not in item:
-            raise ValueError(f"environment value {item!r} must use KEY=VALUE")
+            raise ValueError("environment entries must use KEY=VALUE; values are omitted from errors")
         key, value = item.split("=", 1)
         if not key or key in result:
             raise ValueError(f"environment key {key!r} is empty or repeated")
@@ -329,6 +329,20 @@ def _build_parser() -> argparse.ArgumentParser:
     env_delete.add_argument("--user")
     env_delete.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(env_delete)
+    env_default_set = env_commands.add_parser("default-set", help="store an encrypted local default for one capability")
+    env_default_set.add_argument("capability_id")
+    env_default_set.add_argument("assignment", metavar="KEY=VALUE")
+    env_default_set.add_argument("--data-dir", type=Path, default=_default_data_dir())
+    _add_json(env_default_set)
+    env_default_list = env_commands.add_parser("default-list", help="list local default secret names for one capability")
+    env_default_list.add_argument("capability_id")
+    env_default_list.add_argument("--data-dir", type=Path, default=_default_data_dir())
+    _add_json(env_default_list)
+    env_default_delete = env_commands.add_parser("default-delete", help="delete an encrypted local default")
+    env_default_delete.add_argument("capability_id")
+    env_default_delete.add_argument("key")
+    env_default_delete.add_argument("--data-dir", type=Path, default=_default_data_dir())
+    _add_json(env_default_delete)
 
     mcp = commands.add_parser("mcp", help="serve or inspect the local MCP endpoint")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
@@ -630,9 +644,19 @@ def _run(args: argparse.Namespace) -> int:
             result = {"key": key, "stored": True}
         elif args.env_command == "list":
             result = {"keys": runtime.list_user_environment(args.user)}
-        else:
+        elif args.env_command == "delete":
             runtime.delete_user_environment(args.user, args.key)
             result = {"key": args.key, "deleted": True}
+        elif args.env_command == "default-set":
+            values = _parse_env_values([args.assignment])
+            key, value = next(iter(values.items()))
+            runtime.set_local_default_secret(args.capability_id, key, value)
+            result = {"capability_id": args.capability_id, "key": key, "stored": True}
+        elif args.env_command == "default-list":
+            result = {"capability_id": args.capability_id, "keys": runtime.list_local_default_secrets(args.capability_id)}
+        else:
+            runtime.delete_local_default_secret(args.capability_id, args.key)
+            result = {"capability_id": args.capability_id, "key": args.key, "deleted": True}
         _emit(result, as_json=args.json)
         return 0
     if args.command == "mcp":
