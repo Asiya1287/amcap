@@ -112,6 +112,8 @@ def _request_json(url: str, *, method: str = "GET", body: dict[str, Any] | None 
             raise ValueError("registry response exceeds 5 MiB")
         value = json.loads(payload.decode("utf-8")) if payload else {}
     except HTTPError as exc:
+        if exc.code == 401 and token:
+            raise ValueError("authentication expired or was rejected; run 'amcap login' again") from exc
         try:
             payload = json.loads(exc.read(1024 * 1024).decode("utf-8"))
             detail = payload.get("error", {}).get("message", str(exc))
@@ -128,7 +130,7 @@ def _request_json(url: str, *, method: str = "GET", body: dict[str, Any] | None 
 def _token(config: dict[str, Any]) -> str:
     value = config.get("access_token")
     if not isinstance(value, str) or not value:
-        raise ValueError("not logged in; run 'amcap login' first")
+        raise ValueError("authentication required; run 'amcap login' first")
     return value
 
 
@@ -280,6 +282,11 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--data-dir", type=Path, default=_default_data_dir())
     inspect.add_argument("--registry-url")
     _add_json(inspect)
+
+    whoami = commands.add_parser("whoami", help="show the logged-in publisher and their capabilities")
+    whoami.add_argument("--data-dir", type=Path, default=_default_data_dir())
+    whoami.add_argument("--registry-url")
+    _add_json(whoami)
 
     install = commands.add_parser("install", help="install a capability for one user")
     install.add_argument("name")
@@ -479,6 +486,44 @@ def _run(args: argparse.Namespace) -> int:
         _write_config(data_dir, config)
         _emit({"logged_out": True}, as_json=args.json, human="Logged out")
         return 0
+    if args.command == "whoami":
+        token = _token(config)
+        publisher = config.get("publisher")
+        if not isinstance(publisher, dict) or not isinstance(publisher.get("username"), str):
+            raise ValueError("saved login has no publisher identity; run 'amcap login' again")
+        username = publisher["username"]
+        published = _request_json(
+            f"{registry_url}/v1/capabilities?{urlencode({'publisher': username, 'limit': 100})}"
+        ).get("items", [])
+        runtime = CapabilityRuntime(data_dir / "runtime")
+        installed = runtime.list_installed(username)
+        result = {
+            "user": {
+                "id": publisher.get("id"),
+                "username": username,
+                "display_name": publisher.get("display_name", username),
+            },
+            "published_capabilities": published,
+            "installed_capabilities": [
+                {"id": item["id"], "name": item["name"], "version": item["version"]}
+                for item in installed
+            ],
+        }
+        # A saved token is required for this account view; use it on an authenticated
+        # registry request so expired or revoked sessions receive a useful login hint.
+        _request_json(registry_url + "/v1/audit?limit=1", token=token)
+        _emit(
+            result,
+            as_json=args.json,
+            human=(
+                f"Publisher: {username} ({result['user']['display_name']})\n"
+                f"Published capabilities: {len(published)}\n"
+                + ("\n".join(f"  {item.get('id')} {item.get('latest_version')} — {item.get('name')}" for item in published) or "  None")
+                + f"\nInstalled capabilities: {len(installed)}\n"
+                + ("\n".join(f"  {item['id']} {item['version']} — {item['name']}" for item in installed) or "  None")
+            ),
+        )
+        return 0
     if args.command == "publish":
         capability_id = _id_from_manifest(Path(args.directory))
         token = _token(config)
@@ -490,7 +535,11 @@ def _run(args: argparse.Namespace) -> int:
         try:
             with urlopen(request, timeout=60) as response:
                 result = json.loads(response.read(1024 * 1024).decode("utf-8"))
-        except (HTTPError, URLError, OSError, UnicodeError, json.JSONDecodeError) as exc:
+        except HTTPError as exc:
+            if exc.code == 401:
+                raise ValueError("authentication expired or was rejected; run 'amcap login' again") from exc
+            raise ValueError(f"publish failed: {exc}") from exc
+        except (URLError, OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise ValueError(f"publish failed: {exc}") from exc
         _emit(result, as_json=args.json)
         return 0
