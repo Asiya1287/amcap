@@ -45,7 +45,7 @@ def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, mon
         assert invoke(monkeypatch, ["validate", str(package), "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["valid"] is True
         assert invoke(monkeypatch, ["test", str(package), "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["tests"] == "none"
+        assert json.loads(capsys.readouterr().out)["tests"] == "passed"
         assert invoke(monkeypatch, ["build", str(package), "--output", str(tmp_path / "echo.cap"), "--json"]) == 0
         assert (tmp_path / "echo.cap").is_file()
         capsys.readouterr()
@@ -63,6 +63,15 @@ def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, mon
         assert invoke(monkeypatch, ["inspect", "echo-service", *common]) == 0
         assert json.loads(capsys.readouterr().out)["id"] == "echo-service"
 
+        assert invoke(monkeypatch, ["whoami", *common]) == 0
+        identity = json.loads(capsys.readouterr().out)
+        assert identity["user"]["username"] == "cli-publisher"
+        assert [item["id"] for item in identity["published_capabilities"]] == ["echo-service"]
+        assert identity["installed_capabilities"] == []
+        human_common = ["--data-dir", str(data_dir), "--registry-url", registry_url]
+        assert invoke(monkeypatch, ["whoami", *human_common]) == 0
+        assert "Developer: cli-publisher" in capsys.readouterr().out
+
         config = json.loads((data_dir / "cli-config.json").read_text(encoding="utf-8"))
         publisher = registry.authenticate(config["access_token"])
         registry.change_version_status(publisher["id"], "echo-service", "0.1.0", "yanked", "exercise allow-yanked")
@@ -79,6 +88,11 @@ def test_cap_author_registry_install_env_mcp_and_diagnostics(tmp_path: Path, mon
         assert bob_install["granted_permissions"] == []
         assert invoke(monkeypatch, ["list", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
         assert json.loads(capsys.readouterr().out)[0]["id"] == "echo-service"
+        assert invoke(monkeypatch, ["install", "echo-service", "--version", "0.1.0", "--allow-yanked", "--yes", *common]) == 0
+        capsys.readouterr()
+        assert invoke(monkeypatch, ["whoami", *common]) == 0
+        identity = json.loads(capsys.readouterr().out)
+        assert [item["id"] for item in identity["installed_capabilities"]] == ["echo-service"]
 
         assert invoke(monkeypatch, ["env", "set", "SECOND=value", "--user", "alice", "--data-dir", str(data_dir), "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["stored"] is True

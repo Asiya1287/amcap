@@ -251,7 +251,7 @@ def _build_parser() -> argparse.ArgumentParser:
             command.add_argument("--output")
         _add_json(command)
 
-    register = commands.add_parser("register", help="register a registry publisher")
+    register = commands.add_parser("register", help="register as a capability developer")
     register.add_argument("--username")
     register.add_argument("--display-name")
     register.add_argument("--data-dir", type=Path, default=_default_data_dir())
@@ -283,7 +283,7 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--registry-url")
     _add_json(inspect)
 
-    whoami = commands.add_parser("whoami", help="show the logged-in publisher and their capabilities")
+    whoami = commands.add_parser("whoami", help="show the logged-in developer and their capabilities")
     whoami.add_argument("--data-dir", type=Path, default=_default_data_dir())
     whoami.add_argument("--registry-url")
     _add_json(whoami)
@@ -448,7 +448,7 @@ def _run(args: argparse.Namespace) -> int:
         args.user = _resolve_user(getattr(args, "user", None), config)
     registry_url = _registry_url(args, config)
     if args.command == "register":
-        username = args.username or input("Publisher username: ").strip()
+        username = args.username or input("Developer username: ").strip()
         display_name = args.display_name or input("Publisher display name: ").strip()
         password = getpass.getpass("Password (12+ characters): ")
         result = _request_json(registry_url + "/v1/publishers/register", method="POST", body={"username": username, "display_name": display_name, "password": password})
@@ -457,7 +457,7 @@ def _run(args: argparse.Namespace) -> int:
         _emit(result, as_json=args.json)
         return 0
     if args.command == "login":
-        username = args.username or input("Publisher username: ").strip()
+        username = args.username or input("Developer username: ").strip()
         password = getpass.getpass("Password: ")
         result = _request_json(registry_url + "/v1/sessions", method="POST", body={"username": username, "password": password})
         config.update({"registry_url": registry_url, "access_token": result["access_token"], "publisher": result["publisher"]})
@@ -483,7 +483,7 @@ def _run(args: argparse.Namespace) -> int:
         token = _token(config)
         publisher = config.get("publisher")
         if not isinstance(publisher, dict) or not isinstance(publisher.get("username"), str):
-            raise ValueError("saved login has no publisher identity; run 'amcap login' again")
+            raise ValueError("saved login has no developer identity; run 'amcap login' again")
         username = publisher["username"]
         published = _request_json(
             f"{registry_url}/v1/capabilities?{urlencode({'publisher': username, 'limit': 100})}"
@@ -509,7 +509,7 @@ def _run(args: argparse.Namespace) -> int:
             result,
             as_json=args.json,
             human=(
-                f"Publisher: {username} ({result['user']['display_name']})\n"
+                f"Developer: {username} ({result['user']['display_name']})\n"
                 f"Published capabilities: {len(published)}\n"
                 + ("\n".join(f"  {item.get('id')} {item.get('latest_version')} — {item.get('name')}" for item in published) or "  None")
                 + f"\nInstalled capabilities: {len(installed)}\n"

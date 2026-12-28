@@ -208,7 +208,7 @@ def _build_parser() -> argparse.ArgumentParser:
             command.add_argument("--output")
         _add_json(command)
 
-    register = commands.add_parser("register", help="register a registry publisher")
+    register = commands.add_parser("register", help="register as a capability developer")
     register.add_argument("--username")
     register.add_argument("--display-name")
     register.add_argument("--data-dir", type=Path, default=_default_data_dir())
@@ -357,7 +357,7 @@ def _run(args: argparse.Namespace) -> int:
     config = _read_config(data_dir)
     registry_url = _registry_url(args, config)
     if args.command == "register":
-        username = args.username or input("Publisher username: ").strip()
+        username = args.username or input("Developer username: ").strip()
         display_name = args.display_name or input("Publisher display name: ").strip()
         password = getpass.getpass("Password (12+ characters): ")
         result = _request_json(registry_url + "/v1/publishers/register", method="POST", body={"username": username, "display_name": display_name, "password": password})
@@ -366,7 +366,7 @@ def _run(args: argparse.Namespace) -> int:
         _emit(result, as_json=args.json)
         return 0
     if args.command == "login":
-        username = args.username or input("Publisher username: ").strip()
+        username = args.username or input("Developer username: ").strip()
         password = getpass.getpass("Password: ")
         result = _request_json(registry_url + "/v1/sessions", method="POST", body={"username": username, "password": password})
         config.update({"registry_url": registry_url, "access_token": result["access_token"], "publisher": result["publisher"]})
