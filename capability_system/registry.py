@@ -443,7 +443,7 @@ class Registry:
         predicate = " AND ".join(where) if where else "1 = 1"
         sql = f"""
             SELECT c.id AS capability_id, p.username AS publisher, v.version, v.name, v.description,
-                   v.license, v.status, v.published_at
+                   v.license, v.status, v.published_at, v.manifest_json
             FROM capabilities c
             JOIN publishers p ON p.id = c.owner_id
             JOIN versions v ON v.capability_id = c.id AND v.version = (
@@ -471,6 +471,8 @@ class Registry:
                     "license": row["license"],
                     "status": row["status"],
                     "published_at": _iso(int(row["published_at"])),
+                    "capability_type": "tools" if json.loads(row["manifest_json"]).get("tools") else "skills",
+                    "tags": json.loads(row["manifest_json"]).get("tags", []),
                 }
                 for row in rows
             ],
