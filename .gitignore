@@ -4,6 +4,7 @@ __pycache__/
 .pytest-tmp/
 .venv/
 amcap_agent/data/
+**/.cap_data/
 registry-data/
 *.egg-info/
 .env

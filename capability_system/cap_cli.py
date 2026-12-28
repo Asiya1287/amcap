@@ -26,7 +26,43 @@ from .validator import validate_package
 
 
 def _default_data_dir() -> Path:
-    return Path.home() / ".capability-system"
+    configured = os.environ.get("CAP_DATA_DIR", "").strip()
+    return Path(configured).expanduser() if configured else Path.cwd() / ".cap_data"
+
+
+def _load_project_defaults() -> None:
+    env_file = Path.cwd() / ".env"
+    if not env_file.is_file():
+        return
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        key, separator, value = line.partition("=")
+        key = key.strip()
+        if not separator or key not in {"CAP_DATA_DIR", "CAP_USER_ID"} or os.environ.get(key, "").strip():
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        os.environ[key] = value
+
+
+def _resolve_user(user: str | None, config: dict[str, Any]) -> str:
+    if user and user.strip():
+        return user.strip()
+    configured = os.environ.get("CAP_USER_ID", "").strip()
+    if configured:
+        return configured
+    publisher = config.get("publisher")
+    username = publisher.get("username") if isinstance(publisher, dict) else None
+    if isinstance(username, str) and username.strip():
+        return username.strip()
+    raise ValueError("no user selected; pass --user, set CAP_USER_ID, or log in with 'amcap login'")
 
 
 def _config_path(data_dir: Path) -> Path:
@@ -242,7 +278,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install", help="install a capability for one user")
     install.add_argument("name")
-    install.add_argument("--user", required=True)
+    install.add_argument("--user")
     install.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     install.add_argument("--version")
     install.add_argument("--archive", help="install this local .cap archive while offline")
@@ -256,12 +292,12 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_json(install)
 
     listing = commands.add_parser("list", help="list one user's installed capabilities")
-    listing.add_argument("--user", required=True)
+    listing.add_argument("--user")
     listing.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(listing)
     uninstall = commands.add_parser("uninstall", help="remove one user's installed capability")
     uninstall.add_argument("name")
-    uninstall.add_argument("--user", required=True)
+    uninstall.add_argument("--user")
     uninstall.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(uninstall)
 
@@ -269,16 +305,16 @@ def _build_parser() -> argparse.ArgumentParser:
     env_commands = env.add_subparsers(dest="env_command", required=True)
     env_set = env_commands.add_parser("set")
     env_set.add_argument("assignment", metavar="KEY=VALUE")
-    env_set.add_argument("--user", required=True)
+    env_set.add_argument("--user")
     env_set.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(env_set)
     env_list = env_commands.add_parser("list")
-    env_list.add_argument("--user", required=True)
+    env_list.add_argument("--user")
     env_list.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(env_list)
     env_delete = env_commands.add_parser("delete")
     env_delete.add_argument("key")
-    env_delete.add_argument("--user", required=True)
+    env_delete.add_argument("--user")
     env_delete.add_argument("--data-dir", type=Path, default=_default_data_dir())
     _add_json(env_delete)
 
@@ -362,6 +398,8 @@ def _run(args: argparse.Namespace) -> int:
 
     data_dir = getattr(args, "data_dir", _default_data_dir())
     config = _read_config(data_dir)
+    if args.command in {"install", "list", "uninstall", "env"}:
+        args.user = _resolve_user(getattr(args, "user", None), config)
     registry_url = _registry_url(args, config)
     if args.command == "register":
         username = args.username or input("Publisher username: ").strip()
@@ -536,6 +574,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    _load_project_defaults()
     parser = _build_parser()
     args = parser.parse_args()
     try:

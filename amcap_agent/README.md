@@ -59,5 +59,9 @@ $env:CAP_MODE = "manual"
 python agent.py --list
 ```
 
-`CAP_USER_ID` chooses the local user; `--user` overrides it. Runtime data and
-tool output files stay under this folder's `data/` directory.
+`CAP_USER_ID` chooses the local user. If it is unset, the agent uses the
+publisher username saved by `amcap login`, then falls back to `amcap-user`.
+The agent and `amcap` share the data root from `CAP_DATA_DIR`, or
+`./.cap_data` in the current working directory, with runtime state under its
+`runtime/` subdirectory. Use the same working directory or set `CAP_DATA_DIR`
+to the same path in both processes.

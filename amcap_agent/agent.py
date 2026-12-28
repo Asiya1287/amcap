@@ -49,6 +49,19 @@ def mode_from_env() -> str:
     return mode
 
 
+def default_user_id(data_dir: Path) -> str:
+    configured = os.environ.get("CAP_USER_ID", "").strip()
+    if configured:
+        return configured
+    try:
+        config = json.loads((data_dir / "cli-config.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        config = {}
+    publisher = config.get("publisher") if isinstance(config, dict) else None
+    username = publisher.get("username") if isinstance(publisher, dict) else None
+    return username.strip() if isinstance(username, str) and username.strip() else "amcap-user"
+
+
 def registry_tool_catalog(manager: CapabilityManager, runtime: CapabilityRuntime, user_id: str, prompt: str) -> list[dict[str, Any]]:
     """Describe installed tools and matching registry tools for Groq planning."""
     candidates = manager.discover(prompt, limit=8)["items"]
@@ -266,9 +279,10 @@ def main() -> int:
         mode = mode_from_env()
         registry_url = os.environ.get("CAP_REGISTRY_URL", "http://127.0.0.1:8765").rstrip("/")
         model = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
-        user_id = os.environ.get("CAP_USER_ID", "amcap-user")
         client = Groq(api_key=api_key)
-        runtime = CapabilityRuntime(ROOT / "data" / "runtime")
+        data_dir = Path(os.environ.get("CAP_DATA_DIR", "")).expanduser() if os.environ.get("CAP_DATA_DIR", "").strip() else Path.cwd() / ".cap_data"
+        user_id = default_user_id(data_dir)
+        runtime = CapabilityRuntime(data_dir / "runtime")
         manager = CapabilityManager(runtime, user_id, mode=mode, registry_url=registry_url, permission_approver=approve_permissions)
         print(f"amcap agent · {mode} mode · {registry_url if mode == 'auto' else 'local tools only'}")
         print("Ask a question or request a task. Type /quit to exit, /mode auto|manual to switch.")
