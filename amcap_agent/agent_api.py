@@ -20,8 +20,23 @@ from capability_system import CapabilityManager, CapabilityRuntime, permission_e
 from amcap_agent.agent import (
     ROOT, Groq, answer_conversationally, answer_with_skill, capability_acquire_and_execute, capability_acquire_skill, format_capability_result,
     load_dotenv, plan_turn, registry_tool_catalog,
-    repair_capability_plan,
+    repair_capability_plan, skill_security_findings,
 )
+
+
+def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, Any]:
+    """Return safe, actionable task failure text without echoing exception contents."""
+    kind = type(exc).__name__.lower()
+    hint = str(exc).lower()
+    if stage == "registry" or any(word in kind for word in ("urlerror", "httperror", "timeout", "connection")) or any(word in hint for word in ("registry", "connection refused", "name resolution", "timed out")):
+        return {"error_kind": "registry_unavailable", "error": "Could not reach the capability registry.", "recovery": "Check CAP_REGISTRY_URL and confirm the registry is running, then retry the task.", "retryable": True}
+    if stage == "llm" or any(word in kind for word in ("groq", "openai", "ratelimit", "apistatus", "apiconnection")) or any(word in hint for word in ("llm", "groq", "rate limit", "api key", "model")):
+        return {"error_kind": "llm_failure", "error": "The AI service could not complete this request.", "recovery": "Check the configured model, GROQ_API_KEY, network access, and quota, then retry.", "retryable": True}
+    if any(word in hint for word in ("pip", "dependency", "package installation", "wheel")):
+        return {"error_kind": "dependency_installation", "error": "A capability dependency could not be installed.", "recovery": "Check the package names and Python compatibility, and confirm package-index access before retrying.", "retryable": True}
+    if isinstance(exc, PermissionError):
+        return {"error_kind": "permission_denied", "error": "The capability permission request was rejected or expired.", "recovery": "Review the requested permissions and submit the task again if you want to approve them.", "retryable": True}
+    return {"error_kind": "execution_failure", "error": "The task could not be completed because the agent encountered an execution error.", "recovery": "Review the task activity and agent service logs, then retry or check the capability configuration.", "retryable": True}
 
 
 @dataclass(frozen=True)
@@ -112,6 +127,7 @@ class AgentRuntime:
                 self._persist_task(task)
 
     def _run(self, task_id: str, user_id: str, prompt: str, auto_approve: bool) -> None:
+        stage = "registry"
         def approve(manifest: dict[str, Any] | None) -> tuple[str, ...]:
             scopes = tuple(requested_permissions(manifest or {}))
             if auto_approve or not scopes:
@@ -137,6 +153,7 @@ class AgentRuntime:
             history = [{"role": "user", "content": prompt}]
             catalog = registry_tool_catalog(manager, self.runtime, user_id, prompt)
             self._log(task_id, f"Found {len(catalog)} relevant capability candidate{'s' if len(catalog) != 1 else ''}.")
+            stage = "llm"
             plan = repair_capability_plan(plan_turn(self.client, self.model, history, catalog, "auto"), catalog, prompt)
             if not plan["needs_capability"]:
                 self._log(task_id, "Decision: no capability needed. Answering conversationally.")
@@ -150,19 +167,28 @@ class AgentRuntime:
                     self._log(task_id, "Decision: a skill is needed, but the selected capability has no matching skill.", "warning")
                     result = f"No usable skill was found in {capability_id}."
                 else:
+                    stage = "capability"
                     installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
                     self._log(task_id, f"Decision: apply skill {skill_name} from {capability_id}.")
                     self._log(task_id, "Skill is already installed." if installed else f"Installing {capability_id} to read its verified skill instructions.")
                     instructions = capability_acquire_skill(manager, self.runtime, user_id, capability_id, skill_name)
-                    self._log(task_id, f"Applying {skill_name} instructions to the request.")
-                    result = answer_with_skill(self.client, self.model, prompt, capability_id, skill_name, instructions)
+                    unsafe_findings = skill_security_findings(instructions)
+                    if unsafe_findings:
+                        self._log(task_id, "Potentially unsafe skill instructions were blocked before use.", "warning")
+                        result = "I can't safely apply this capability because its instructions contain unsafe requests. Contact the publisher or choose another capability."
+                    else:
+                        self._log(task_id, f"Applying {skill_name} instructions to the request.")
+                        stage = "llm"
+                        result = answer_with_skill(self.client, self.model, prompt, capability_id, skill_name, instructions)
                     with self.lock:
-                        self.tasks[task_id]["tool_output"] = {"capability_id": capability_id, "skill_name": skill_name, "applied": True}
-                    self._log(task_id, "Skill guidance applied. No package code was executed.")
+                        self.tasks[task_id]["tool_output"] = {"capability_id": capability_id, "skill_name": skill_name, "applied": not bool(unsafe_findings), "security_blocked": bool(unsafe_findings)}
+                    if not unsafe_findings:
+                        self._log(task_id, "Skill guidance applied. No package code was executed.")
             elif not plan.get("tool_name"):
                 self._log(task_id, "Decision: a tool capability is needed, but no matching registry tool was found.", "warning")
                 result = f"No registry tool matched. Check {self.registry_url} or publish a matching capability."
             else:
+                stage = "capability"
                 capability_id, tool_name = plan["capability_id"], plan["tool_name"]
                 installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
                 self._log(task_id, f"Decision: use {capability_id} · {tool_name}.")
@@ -171,6 +197,7 @@ class AgentRuntime:
                 result = capability_acquire_and_execute(manager, self.runtime, user_id, capability_id, tool_name, plan.get("args", {}))
                 tool_output = result
                 try:
+                    stage = "llm"
                     result = format_capability_result(self.client, self.model, prompt, capability_id, tool_name, tool_output)
                 except Exception:
                     result = json.dumps(tool_output, ensure_ascii=False, indent=2, default=str) if not isinstance(tool_output, str) else tool_output
@@ -181,9 +208,10 @@ class AgentRuntime:
                 self.tasks[task_id].update(status="completed", result=result)
             self._log(task_id, "Task completed.", "success")
         except Exception as exc:
+            details = task_error_details(exc, stage)
             with self.lock:
-                self.tasks[task_id].update(status="failed", error=str(exc))
-            self._log(task_id, f"Task failed: {exc}", "error")
+                self.tasks[task_id].update(status="failed", **details)
+            self._log(task_id, f"Task failed: {details['error']} {details['recovery']}", "error")
 
     def decide(self, request_id: str, decision: str, permissions: list[str] | None) -> dict[str, Any] | None:
         with self.condition:

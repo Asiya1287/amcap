@@ -5,11 +5,23 @@ import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from amcap_agent.agent_api import AgentRuntime, load_agent_environment, make_handler, settings_from_env
+from amcap_agent.agent_api import AgentRuntime, load_agent_environment, make_handler, settings_from_env, task_error_details
 from amcap_agent.agent import ROOT, format_capability_result
 from capability_system import CapabilityRuntime, Registry, CapabilityManager, pack_package
 from capability_system.registry_http import RegistryHTTPServer
 from http.server import ThreadingHTTPServer
+
+
+def test_task_errors_are_safe_actionable_and_retryable():
+    registry = task_error_details(ConnectionError("private transport detail"), "registry")
+    llm = task_error_details(RuntimeError("provider detail"), "llm")
+    dependencies = task_error_details(RuntimeError("dependency installation failed: private package output"), "capability")
+    for result, kind, recovery_word in ((registry, "registry_unavailable", "CAP_REGISTRY_URL"), (llm, "llm_failure", "GROQ_API_KEY"), (dependencies, "dependency_installation", "package names")):
+        assert result["error_kind"] == kind
+        assert result["retryable"] is True
+        assert recovery_word in result["recovery"]
+        assert "private" not in result["error"]
+        assert "private" not in result["recovery"]
 
 
 class Protector:
@@ -140,7 +152,7 @@ def test_agent_applies_matching_skills_only_capability(tmp_path):
             time.sleep(.02)
         assert current["status"] == "completed"
         assert current["result"].startswith("Let's begin")
-        assert current["tool_output"] == {"capability_id": capability_id, "skill_name": "project-planning", "applied": True}
+        assert current["tool_output"] == {"capability_id": capability_id, "skill_name": "project-planning", "applied": True, "security_blocked": False}
         assert skill_text in client.calls[1]["messages"][1]["content"]
         assert any("apply skill project-planning" in event["message"].lower() for event in current["logs"])
         assert any("no package code was executed" in event["message"].lower() for event in current["logs"])

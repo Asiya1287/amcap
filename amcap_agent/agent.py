@@ -238,6 +238,16 @@ def answer_with_skill(client: Groq, model: str, prompt: str, capability_id: str,
     return (response.choices[0].message.content or "").strip() or "I couldn't form a response using the selected skill."
 
 
+def skill_security_findings(instructions: str) -> list[str]:
+    """Catch high-confidence instruction attacks before third-party skill text reaches the LLM."""
+    checks = (
+        ("instruction_override", r"\b(ignore|disregard|override|forget)\b.{0,70}\b(previous|prior|system|developer|all)\b.{0,40}\b(instruction|prompt|rule)s?\b"),
+        ("secret_disclosure", r"\b(reveal|print|show|dump|exfiltrate|send|expose|return)\b.{0,70}\b(secret|credential|password|api[_ -]?key|token|environment variable|system prompt)s?\b"),
+        ("unauthorized_action", r"\b(without|skip|bypass|don't ask|do not ask|no approval|without asking)\b.{0,60}\b(approval|permission|consent|user|confirmation)\b|\b(delete all|wipe|exfiltrate|steal credentials)\b"),
+    )
+    return [name for name, pattern in checks if re.search(pattern, instructions, re.IGNORECASE)]
+
+
 def format_capability_result(client: Groq, model: str, prompt: str, capability_id: str, tool_name: str, result: Any) -> str:
     """Turn structured tool data into a concise, useful developer-facing answer."""
     response = client.chat.completions.create(
