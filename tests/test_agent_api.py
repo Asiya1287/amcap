@@ -1,6 +1,7 @@
 import json
 import threading
 import time
+import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -84,6 +85,59 @@ def test_capability_result_is_formatted_as_readable_markdown():
     answer = format_capability_result(client, "test-model", "make a birthday card", "image-card", "create_card", {"path": "birthday_card.png"})
     assert answer == "Created **birthday_card.png**."
     assert "Do not show raw JSON" in client.messages[0]["content"]
+
+
+def test_agent_applies_matching_skills_only_capability(tmp_path):
+    capability_id = "org.example.project-guide"
+    skill_text = "For a new project, first define the outcome. Then split the work into small ordered tasks, identify dependencies, and recommend a first task."
+    package = tmp_path / "project-guide.cap"
+    manifest = {
+        "format_version": "1.0", "id": capability_id, "name": "Project Step Guide", "version": "0.1.0",
+        "description": "Guide users through project planning and step-by-step task decomposition.", "license": "MIT", "tags": ["planning", "project", "tasks"],
+        "skills": [{"name": "project-planning", "description": "Break a project into safe, ordered tasks and steps.", "path": "skills/project-planning/SKILL.md"}],
+        "tools": [], "runtime": {"python": ">=3.10,<4", "dependencies": []},
+        "permissions": {"filesystem": {"read": [], "write": []}, "network": {"connect": []}, "process": {"execute": []}, "environment": {"read": []}},
+        "environment_defaults": {}, "end_user_requirements": [],
+    }
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("capability.json", json.dumps(manifest))
+        archive.writestr("README.md", "# Project Step Guide")
+        archive.writestr("skills/project-planning/SKILL.md", skill_text)
+
+    class SkillClient:
+        def __init__(self):
+            self.chat = self; self.completions = self; self.calls = []
+        def create(self, **kwargs):
+            self.calls.append(kwargs)
+            content = '{"needs_capability":false}' if len(self.calls) == 1 else "Let's begin by defining your project's outcome, then break it into ordered tasks."
+            return type("Response", (), {"choices": [type("Choice", (), {"message": type("Message", (), {"content": content})()})()]})()
+
+    runtime = CapabilityRuntime(tmp_path / "runtime", secret_protector=Protector())
+    runtime.install_archive("dev", package)
+    client = SkillClient()
+    service = AgentRuntime(runtime, client, "test-model", "")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    prompt = "I want to create project but don't know how to do tasks step by step can you help me with that?"
+    try:
+        request = Request(base + "/v1/tasks", data=json.dumps({"user_id": "dev", "prompt": prompt, "auto_approve": False}).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(request) as response:
+            task_id = json.loads(response.read())["id"]
+        for _ in range(100):
+            with urlopen(base + "/v1/tasks?user_id=dev") as response:
+                current = next(item for item in json.loads(response.read())["items"] if item["id"] == task_id)
+            if current["status"] in {"completed", "failed"}:
+                break
+            time.sleep(.02)
+        assert current["status"] == "completed"
+        assert current["result"].startswith("Let's begin")
+        assert current["tool_output"] == {"capability_id": capability_id, "skill_name": "project-planning", "applied": True}
+        assert skill_text in client.calls[1]["messages"][1]["content"]
+        assert any("apply skill project-planning" in event["message"].lower() for event in current["logs"])
+        assert any("no package code was executed" in event["message"].lower() for event in current["logs"])
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=2)
 
 
 def test_agent_api_tasks_and_secret_names(tmp_path):

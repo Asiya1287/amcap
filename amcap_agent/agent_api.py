@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from capability_system import CapabilityManager, CapabilityRuntime, requested_permissions
 from amcap_agent.agent import (
-    ROOT, Groq, answer_conversationally, capability_acquire_and_execute, format_capability_result,
+    ROOT, Groq, answer_conversationally, answer_with_skill, capability_acquire_and_execute, capability_acquire_skill, format_capability_result,
     load_dotenv, plan_turn, registry_tool_catalog,
     repair_capability_plan,
 )
@@ -117,9 +117,27 @@ class AgentRuntime:
             if not plan["needs_capability"]:
                 self._log(task_id, "Decision: no capability needed. Answering conversationally.")
                 result: Any = answer_conversationally(self.client, self.model, history)
-            elif not plan.get("capability_id") or not plan.get("tool_name"):
-                self._log(task_id, "Decision: a capability is needed, but no matching registry tool was found.", "warning")
+            elif not plan.get("capability_id"):
+                self._log(task_id, "Decision: a capability is needed, but no matching registry capability was found.", "warning")
                 result = f"No registry capability matched. Check {self.registry_url} or publish a matching capability."
+            elif plan.get("capability_type") == "skill":
+                capability_id, skill_name = plan["capability_id"], plan.get("skill_name")
+                if not skill_name:
+                    self._log(task_id, "Decision: a skill is needed, but the selected capability has no matching skill.", "warning")
+                    result = f"No usable skill was found in {capability_id}."
+                else:
+                    installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
+                    self._log(task_id, f"Decision: apply skill {skill_name} from {capability_id}.")
+                    self._log(task_id, "Skill is already installed." if installed else f"Installing {capability_id} to read its verified skill instructions.")
+                    instructions = capability_acquire_skill(manager, self.runtime, user_id, capability_id, skill_name)
+                    self._log(task_id, f"Applying {skill_name} instructions to the request.")
+                    result = answer_with_skill(self.client, self.model, prompt, capability_id, skill_name, instructions)
+                    with self.lock:
+                        self.tasks[task_id]["tool_output"] = {"capability_id": capability_id, "skill_name": skill_name, "applied": True}
+                    self._log(task_id, "Skill guidance applied. No package code was executed.")
+            elif not plan.get("tool_name"):
+                self._log(task_id, "Decision: a tool capability is needed, but no matching registry tool was found.", "warning")
+                result = f"No registry tool matched. Check {self.registry_url} or publish a matching capability."
             else:
                 capability_id, tool_name = plan["capability_id"], plan["tool_name"]
                 installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
