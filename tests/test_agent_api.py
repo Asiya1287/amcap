@@ -221,10 +221,10 @@ def test_agent_api_tasks_and_secret_names(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        allowed = Request(base + "/v1/tasks", headers={"Origin":"http://localhost:5173"})
+        allowed = Request(base + "/v1/tasks?user_id=dev", headers={"Origin":"http://localhost:5173"})
         with urlopen(allowed) as response:
             assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
-        denied = Request(base + "/v1/tasks", headers={"Origin":"http://localhost:5173.attacker.invalid"})
+        denied = Request(base + "/v1/tasks?user_id=dev", headers={"Origin":"http://localhost:5173.attacker.invalid"})
         with urlopen(denied) as response:
             assert response.headers.get("Access-Control-Allow-Origin") is None
         invalid = Request(base + "/v1/tasks", data=b'{"user_id":"dev"}', headers={"Content-Type":"application/json"}, method="POST")

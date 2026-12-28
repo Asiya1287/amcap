@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
@@ -72,6 +73,26 @@ class AgentRuntime:
         self.tasks: dict[str, dict[str, Any]] = {}
         self.approvals: dict[str, dict[str, Any]] = {}
         self.condition = threading.Condition(self.lock)
+        self.history_path = runtime.root_dir / "agent-history.sqlite3"
+        self.history_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.history_path) as connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at REAL NOT NULL, task_json TEXT NOT NULL)")
+            rows = connection.execute("SELECT task_json FROM tasks ORDER BY created_at DESC LIMIT 1000").fetchall()
+        for (serialized,) in rows:
+            try:
+                task = json.loads(serialized)
+                if task.get("status") not in {"completed", "failed"}:
+                    task["status"] = "failed"
+                    task["error"] = "Agent API restarted before this task finished. Retry the task."
+                    task.setdefault("logs", []).append({"at": time.time(), "level": "error", "message": task["error"]})
+                    self._persist_task(task)
+                self.tasks[task["id"]] = task
+            except (ValueError, TypeError, KeyError):
+                continue
+
+    def _persist_task(self, task: dict[str, Any]) -> None:
+        with sqlite3.connect(self.history_path, timeout=10) as connection:
+            connection.execute("INSERT INTO tasks(id,user_id,created_at,task_json) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET task_json=excluded.task_json", (task["id"], task["user_id"], task["created_at"], json.dumps(task, ensure_ascii=False, default=str)))
 
     def submit(self, user_id: str, prompt: str, auto_approve: bool) -> dict[str, Any]:
         task_id = uuid.uuid4().hex
@@ -79,6 +100,7 @@ class AgentRuntime:
         with self.lock:
             self.tasks[task_id] = task
             self._log(task_id, "Task submitted. Preparing to inspect available capabilities.", "info")
+            self._persist_task(task)
         threading.Thread(target=self._run, args=(task_id, user_id, prompt, auto_approve), daemon=True).start()
         return {k: task[k] for k in ("id", "user_id", "status", "created_at")}
 
@@ -87,6 +109,7 @@ class AgentRuntime:
             task = self.tasks.get(task_id)
             if task is not None:
                 task["logs"].append({"at": time.time(), "level": level, "message": message})
+                self._persist_task(task)
 
     def _run(self, task_id: str, user_id: str, prompt: str, auto_approve: bool) -> None:
         def approve(manifest: dict[str, Any] | None) -> tuple[str, ...]:
@@ -195,8 +218,10 @@ def make_handler(service: AgentRuntime):
         def do_GET(self):
             parsed = urlparse(self.path); query = parse_qs(parsed.query)
             if parsed.path == "/v1/tasks":
-                with service.lock:
-                    rows = [dict(x) for x in service.tasks.values() if not query.get("user_id") or x["user_id"] == query["user_id"][0]]
+                user = (query.get("user_id") or [""])[0]
+                if not user: self._json(400, {"error":"user_id is required"}); return
+                with sqlite3.connect(service.history_path) as connection:
+                    rows = [json.loads(row[0]) for row in connection.execute("SELECT task_json FROM tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 200", (user,)).fetchall()]
                 self._json(200, {"items": rows}); return
             if parsed.path == "/v1/installed":
                 user = (query.get("user_id") or [""])[0].strip()
