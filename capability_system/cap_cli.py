@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import hashlib
+import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -235,6 +237,9 @@ def _build_parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init", help="create a capability starter package")
     init.add_argument("name")
     init.add_argument("--id")
+    init.add_argument("--dir", dest="output_dir", type=Path, help="output directory (default: ./<name>)")
+    init.add_argument("--template", choices=("python-tool",), default="python-tool")
+    init.add_argument("--force", action="store_true", help="replace an existing output directory")
     init.add_argument("--json", action="store_true")
 
     for name, help_text in (("validate", "statically validate a capability"), ("test", "validate and run package tests"), ("build", "validate and build a .cap archive")):
@@ -353,21 +358,58 @@ def _run(args: argparse.Namespace) -> int:
         capability_id = args.id or slug
         if not re.fullmatch(r"[a-z0-9]+(?:[.-][a-z0-9]+)*", capability_id):
             raise ValueError("capability id must be lowercase ASCII segments separated by dots or hyphens")
-        destination = Path(slug)
-        if destination.exists():
+        destination = args.output_dir or Path.cwd() / slug
+        if os.path.lexists(destination) and not args.force:
             raise ValueError(f"destination already exists: {destination}")
+        if os.path.lexists(destination):
+            if destination.is_symlink():
+                raise ValueError(f"refusing to replace symlink destination: {destination}")
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            else:
+                destination.unlink()
+        (destination / "skills" / "default").mkdir(parents=True)
         (destination / "src").mkdir(parents=True)
+        (destination / "tests").mkdir(parents=True)
+        tool_description = f"Run the {args.name} capability tool."
+        message = f"hello from {args.name}"
         manifest = {
             "format_version": "1.0", "id": capability_id, "name": args.name, "version": "0.1.0",
-            "description": f"A capability that {args.name.casefold()}.", "license": "MIT", "skills": [],
-            "tools": [{"name": "run", "description": "Run the example capability tool.", "implementation": "src/tool.py:run", "input_schema": {"type": "object", "properties": {}, "additionalProperties": False}}],
+            "description": f"A Python tool capability named {args.name}.", "license": "MIT",
+            "skills": [{"name": "default", "description": f"Instructions for using the {args.name} capability.", "path": "skills/default/SKILL.md"}],
+            "tools": [{"name": "run", "description": tool_description, "implementation": "src/tool.py:run", "input_schema": {"type": "object", "properties": {"message": {"type": "string", "description": "Optional message to include in the result."}}, "additionalProperties": False}}],
             "runtime": {"python": ">=3.10,<4", "dependencies": []},
             "permissions": {"filesystem": {"read": [], "write": []}, "network": {"connect": []}, "process": {"execute": []}, "environment": {"read": []}},
             "environment_defaults": {}, "end_user_requirements": [],
         }
         (destination / "capability.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        (destination / "src" / "tool.py").write_text("def run():\n    return {\"message\": \"hello from the capability\"}\n", encoding="utf-8")
-        _emit({"directory": str(destination), "capability_id": capability_id}, as_json=args.json, human=f"Created {destination}")
+        (destination / "README.md").write_text(
+            f"# {args.name}\n\nA starter capability created with amcap init.\n\n"
+            "Edit src/tool.py, update the tool schema and description in capability.json, "
+            "and add or change tests under tests/.\n",
+            encoding="utf-8",
+        )
+        (destination / "skills" / "default" / "SKILL.md").write_text(
+            f"# Using {args.name}\n\nCall the run tool with an optional message string. "
+            "The tool returns a JSON object with a message and the supplied input.\n",
+            encoding="utf-8",
+        )
+        (destination / "src" / "tool.py").write_text(
+            f"def run(**args):\n"
+            f"    \"\"\"Return a JSON-serializable result for the supplied inputs.\"\"\"\n"
+            f"    return {{\"message\": args.get(\"message\", {message!r}), \"input\": args}}\n",
+            encoding="utf-8",
+        )
+        (destination / "tests" / "test_tool.py").write_text(
+            "import json\nimport unittest\n\nfrom src.tool import run\n\n\n"
+            "class TestRun(unittest.TestCase):\n"
+            "    def test_returns_json_serializable_result(self):\n"
+            f"        result = run(message={message!r})\n"
+            f"        self.assertEqual(result, {{\"message\": {message!r}, \"input\": {{\"message\": {message!r}}}}})\n"
+            "        json.dumps(result)\n",
+            encoding="utf-8",
+        )
+        _emit({"directory": str(destination), "capability_id": capability_id, "template": args.template}, as_json=args.json, human=f"Created {destination}")
         return 0
 
     if args.command == "validate":
@@ -385,7 +427,11 @@ def _run(args: argparse.Namespace) -> int:
         if not tests_dir.is_dir() or not any(tests_dir.glob("test*.py")):
             _emit({"valid": True, "tests": "none"}, as_json=args.json, human="package is valid; no package tests found")
             return 0
-        result = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=args.directory, check=False)
+        if importlib.util.find_spec("pytest") is not None:
+            command = [sys.executable, "-m", "pytest", "-q", "tests"]
+        else:
+            command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test*.py"]
+        result = subprocess.run(command, cwd=args.directory, check=False)
         _emit({"valid": True, "tests": "passed" if result.returncode == 0 else "failed", "return_code": result.returncode}, as_json=args.json)
         return result.returncode
 

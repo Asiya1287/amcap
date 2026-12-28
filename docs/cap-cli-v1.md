@@ -7,15 +7,20 @@ inspection command supports `--json` for machine-readable output.
 
 ```powershell
 amcap init weather-lookup
+amcap init weather-tool --template python-tool --dir .\weather-tool
 amcap validate weather-lookup
 amcap test weather-lookup
 amcap build weather-lookup --output weather-lookup.cap
 ```
 
-`init` creates a valid Python starter package. `validate` performs static
+`init` creates a complete Python tool package with a manifest, README, default
+skill, entrypoint, and unit test. The default destination is `./<name>`;
+`--dir <path>` selects another destination. `--template python-tool` selects
+the starter template. Existing destinations are preserved unless `--force`
+is passed. `validate` performs static
 package validation. `test` validates first, then runs package-local pytest
-tests when a `tests` directory is present. `build` writes a validated `.cap`
-archive.
+tests when available, or unittest tests with Python's standard library when
+pytest is not installed. `build` writes a validated `.cap` archive.
 
 ## Registry and publishing
 
@@ -66,7 +71,7 @@ host-provided `SecretProtector` through the Python API.
 ```powershell
 amcap mcp serve --transport stdio --user agent-42
 amcap mcp status --user agent-42
-amcap studio serve --user agent-42 --registry-url http://127.0.0.1:8765
+amcap studio serve --registry-url http://127.0.0.1:8765
 amcap doctor
 ```
 
