@@ -1,0 +1,16 @@
+.integration-guide { max-width: 960px; margin: 0 auto; }
+.guide-intro { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid #d7e3dc; padding-bottom: 1.5rem; }
+.guide-intro h2 { margin: .35rem 0; }
+.guide-intro p, .guide-sections p { line-height: 1.6; color: #456357; overflow-wrap: anywhere; }
+.guide-intro button { flex-shrink: 0; }
+.guide-sections section { padding: 1.3rem 0; border-bottom: 1px solid #d7e3dc; }
+.guide-sections section:last-child { border-bottom: 0; }
+.guide-sections h3 { margin: 0 0 .4rem; }
+.guide-code { position: relative; background: #142f26; color: #e1f3e9; border-radius: 12px; padding: 1rem; min-width: 0; }
+.guide-code pre { margin: 0; overflow: auto; padding: 2rem 0 .25rem; font-size: .87rem; line-height: 1.55; }
+.guide-code button { position: absolute; top: .55rem; right: .55rem; font-size: .75rem; padding: .3rem .65rem; color: #183c2d; background: #e3eee7; }
+@media (max-width: 600px) {
+  .guide-intro { flex-direction: column; align-items: flex-start; }
+  .guide-intro button { width: 100%; }
+  .guide-code { padding: .7rem; }
+}
