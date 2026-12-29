@@ -1,0 +1,23 @@
+.artifact-downloads {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid #c9ded4;
+  border-radius: 12px;
+  background: #f2f8f5;
+}
+.artifact-downloads h4 { margin: 0 0 .6rem; }
+.artifact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .5rem 0;
+}
+.artifact-row + .artifact-row { border-top: 1px solid #dce9e2; }
+.artifact-row span { min-width: 0; overflow-wrap: anywhere; }
+.artifact-row small { color: #526b60; }
+.artifact-row button { flex-shrink: 0; }
+.artifact-downloads [role="alert"] { color: #9c3027; }
+@media (max-width: 480px) {
+  .artifact-row { flex-wrap: wrap; }
+}

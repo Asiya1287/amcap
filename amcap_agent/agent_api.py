@@ -5,6 +5,7 @@ import json
 import os
 import random
 import re
+import shutil
 import sqlite3
 import sys
 import threading
@@ -32,6 +33,8 @@ from amcap_agent.agent import (
     repair_capability_plan, skill_security_findings,
 )
 from capability_system.structured import StructuredValueError, validate_tool_input
+from capability_system.subprocess_executor import ToolExecutionError
+from amcap_agent.artifacts import collect_outputs, output_snapshot
 
 
 MODEL_QUOTA_MESSAGE = "Our Model quota has been reached. Please try again later."
@@ -158,6 +161,49 @@ class ResilientGroqClient:
 
 def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, Any]:
     """Return safe, actionable task failure text without echoing exception contents."""
+    if isinstance(exc, ToolExecutionError):
+        if exc.timed_out:
+            return {
+                "error_kind": "tool_timeout",
+                "error": "The capability exceeded its execution time limit.",
+                "recovery": "Try a smaller task or check the capability's execution time limit.",
+                "retryable": True,
+            }
+        missing_module = re.search(r"ModuleNotFoundError: No module named ['\"]([A-Za-z_][A-Za-z0-9_.]*)['\"]", exc.stderr)
+        if missing_module:
+            return {
+                "error_kind": "tool_dependency_missing",
+                "error": f"The capability could not import {missing_module.group(1)}.",
+                "recovery": "Check the capability's Python dependencies and reinstall or upgrade it, then retry.",
+                "retryable": True,
+            }
+        if "ValueError: invalid filename" in exc.stderr:
+            return {
+                "error_kind": "tool_input_rejected",
+                "error": "The capability rejected the filename.",
+                "recovery": "Use a filename containing only letters, numbers, hyphens or underscores, without an extension.",
+                "retryable": True,
+            }
+        if "ValueError: provide 1 to 20 nonnegative values and matching labels" in exc.stderr:
+            return {
+                "error_kind": "tool_input_rejected",
+                "error": "The chart requires 1 to 20 nonnegative values and the same number of labels.",
+                "recovery": "Include each label and its value in the task, then retry.",
+                "retryable": True,
+            }
+        if re.search(r"(?m)^ValueError:", exc.stderr):
+            return {
+                "error_kind": "tool_input_rejected",
+                "error": "The capability rejected the supplied values.",
+                "recovery": "Check the tool's input requirements and retry with valid values.",
+                "retryable": True,
+            }
+        return {
+            "error_kind": "tool_execution_failed",
+            "error": "The capability tool failed during execution.",
+            "recovery": "Check the installed capability version and its dependencies. If it persists, review the Agent API process diagnostics with the operator.",
+            "retryable": True,
+        }
     if isinstance(exc, MissingSecretsError) or (
         isinstance(exc, CapabilityManagerError) and exc.code == "missing_secrets"
     ):
@@ -391,7 +437,13 @@ class AgentRuntime:
                 self._log(task_id, f"Decision: use {capability_id} · {tool_name}.")
                 self._log(task_id, "Capability is already installed." if installed else f"Installing {capability_id} and its declared dependencies.")
                 self._log(task_id, f"Executing {tool_name} with validated inputs.")
+                before_outputs = output_snapshot(self.runtime, user_id, capability_id)
                 result = capability_acquire_and_execute(manager, self.runtime, user_id, capability_id, tool_name, plan.get("args", {}))
+                artifacts = collect_outputs(self.runtime, user_id, capability_id, task_id, before_outputs)
+                if artifacts:
+                    with self.lock:
+                        self.tasks[task_id]["artifacts"] = artifacts
+                    self._log(task_id, f"{len(artifacts)} generated file(s) available for download.")
                 tool_output = result
                 try:
                     stage = "llm"
@@ -432,6 +484,10 @@ def make_handler(service: AgentRuntime):
         def _json(self, status: int, payload: Any) -> None:
             data = json.dumps(payload, ensure_ascii=False).encode()
             self.send_response(status); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data)))
+            self._cors_headers()
+            self.end_headers(); self.wfile.write(data)
+
+        def _cors_headers(self) -> None:
             origin = self.headers.get("Origin", "")
             parsed_origin = urlparse(origin)
             try:
@@ -440,10 +496,32 @@ def make_handler(service: AgentRuntime):
                 trusted_origin = False
             if trusted_origin:
                 self.send_header("Access-Control-Allow-Origin", origin); self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"); self.end_headers(); self.wfile.write(data)
+            self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         def do_OPTIONS(self): self._json(204, {})
         def do_GET(self):
             parsed = urlparse(self.path); query = parse_qs(parsed.query)
+            parts = parsed.path.strip("/").split("/")
+            if len(parts) == 5 and parts[:2] == ["v1", "tasks"] and parts[3] == "artifacts":
+                user = (query.get("user_id") or [""])[0]
+                with service.lock:
+                    task = service.tasks.get(parts[2])
+                    artifact = next((item for item in (task or {}).get("artifacts", []) if item["id"] == parts[4]), None)
+                    if not user or not task or task["user_id"] != user or not artifact:
+                        self._json(404, {"error": "Generated file not found."}); return
+                path = service.runtime.root_dir / "task-artifacts" / parts[2] / artifact["id"]
+                try:
+                    stream = path.open("rb")
+                except OSError:
+                    self._json(404, {"error": "Generated file is no longer available."}); return
+                with stream:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(artifact["name"], safe=""))
+                    self._cors_headers()
+                    self.end_headers()
+                    shutil.copyfileobj(stream, self.wfile)
+                return
             if parsed.path == "/v1/tasks":
                 user = (query.get("user_id") or [""])[0]
                 if not user: self._json(400, {"error":"user_id is required"}); return

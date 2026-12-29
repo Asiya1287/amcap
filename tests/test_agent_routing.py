@@ -66,7 +66,7 @@ def test_planner_requests_arguments_for_recovered_tool():
     ({"query": "today"}, None),
 ])
 def test_playground_validates_before_acquiring(tmp_path, monkeypatch, args, expected):
-    runtime = SimpleNamespace(root_dir=tmp_path, list_installed=lambda _user: [])
+    runtime = SimpleNamespace(root_dir=tmp_path, users_dir=tmp_path / "users", list_installed=lambda _user: [])
     service = agent_api.AgentRuntime(runtime, object(), "test", "")
     schema = {"type": "object", "properties": {"query": {"type": "string"}},
               "required": ["query"], "additionalProperties": False}
