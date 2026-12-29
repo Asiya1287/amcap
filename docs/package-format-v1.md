@@ -27,12 +27,15 @@ Unknown top-level manifest keys are errors in v1. Strings are Unicode. Paths are
 | `version` | yes | Semantic version `MAJOR.MINOR.PATCH`, with optional prerelease/build suffixes. |
 | `description` | yes | Short description. |
 | `license` | yes | SPDX identifier or `LicenseRef-*`. |
+| `tags` | no | Unique lowercase discovery labels, such as `date-time` or `project-planning`. |
 | `skills` | yes | List of instruction documents, each with `name`, `description`, and `path`. An empty list is valid. |
 | `tools` | yes | List of callable tool declarations. An empty list is valid. |
 | `runtime` | yes | Python version range and pip dependency requirements. |
 | `permissions` | yes | Explicit least-privilege access request. Empty lists request no access. |
 | `environment_defaults` | yes | Default environment values for declared environment names. Defaults must not contain credentials. |
 | `end_user_requirements` | yes | Setup, account, credential, or other requirements that a host should explain to the end user. |
+
+There is no separate `type` field in the manifest. Web Studio's **Skills Only** choice writes skill entries and no tools; **Skills + Tools** writes skill entries and callable tools. In both Studio modes, skills are instruction text, not executable code. Discovery uses the manifest's IDs, name, description, tags, and tool metadata.
 
 ### Skills
 
@@ -66,6 +69,8 @@ Filesystem patterns are canonical relative paths. `*` is allowed only as the fin
 ### Environment defaults and end-user requirements
 
 `environment_defaults` maps environment variable names to string, number, boolean, or null values. Every name must also appear in `permissions.environment.read`. Do not place secrets in defaults.
+
+Published package contents are downloadable from the Registry, so never put a real credential in `environment_defaults`. For local encrypted fallback secrets, use Web Studio's **Capability default secrets** or `amcap env default-set`; those values stay in the host runtime and are not packaged or published. A per-user secret overrides a local default with the same name.
 
 An `end_user_requirements` item has `id`, `description`, `kind`, `required`, and optionally `env`. `kind` is one of `configuration`, `credential`, `account`, `hardware`, or `consent`. Credential requirements must name an environment variable with `env`; that variable must be in the environment read permission list. Hosts should collect credentials through their own secure secret flow and avoid writing them into package files or archives.
 
@@ -129,6 +134,8 @@ An `end_user_requirements` item has `id`, `description`, `kind`, `required`, and
 ## Static validation rules
 
 Validators must reject malformed JSON (including duplicate object keys), unsupported manifest keys, invalid identifiers/versions, duplicate skill or tool names, missing references, invalid tool schema structures, unsafe paths, invalid dependency strings, and permission values outside the declared allowlists. Python tool files may be parsed with a syntax parser and checked for a top-level function declaration. Package code, setup hooks, and dependencies must never be executed during validation.
+
+Web Studio adds a separate rule-based security scan before publishing. Its high and critical findings block the Studio publish flow, but the scan cannot prove that instructions or code are safe. `amcap test` runs package tests and static validation; it is not the Web Studio security scan. The Registry also performs package validation but does not run packages or the Studio scan.
 
 ## Archive safety
 

@@ -10,7 +10,12 @@ online = discovery.discover("host-user-42", "weather")
 offline = discovery.discover("host-user-42", "weather", include_registry=False)
 ```
 
-Candidates are ranked by exact ID/name, ID/name prefix, name containment, description match, then whether they are already installed. Ties sort by capability ID. Local results include installed version and local provenance; matching registry results add publisher and latest registry version information. A registry failure leaves local candidates in the response and sets `registry_error`.
+Candidates are ranked by exact ID/name, ID/name prefix, name containment, description match, then whether they are already installed. Ties sort by capability ID. Registry search also indexes package tags. Local results include installed version and local provenance; matching registry results add publisher and latest registry version information. A registry failure leaves local candidates in the response and sets `registry_error`.
+
+Skills Only capabilities are discovered and installed like tool capabilities.
+Their skill files contain instructions for an agent to read and apply; they do
+not declare callable entrypoints. Skills + Tools packages can provide the same
+instructions alongside structured local tool calls.
 
 ## Local execution
 

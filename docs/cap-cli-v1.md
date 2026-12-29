@@ -8,8 +8,15 @@ running the registry or reference MCP process. The commands are not aliases.
 
 ## `amcap` author and operator CLI
 
-Install this project to expose the `amcap` console command. Every management and
-inspection command supports `--json` for machine-readable output.
+Install this project from the repository root to expose the `amcap` console
+command:
+
+```powershell
+python -m pip install -e .
+```
+
+Every management and inspection command supports `--json` for machine-readable
+output. Errors with `--json` are emitted as a JSON object with an `error` field.
 
 ## Authoring and packaging
 
@@ -56,7 +63,11 @@ amcap list
 amcap env set WEATHER_API_KEY=...
 amcap env list
 amcap env delete WEATHER_API_KEY
+amcap env default-set org.example.weather WEATHER_API_KEY=...
+amcap env default-list org.example.weather
+amcap env default-delete org.example.weather WEATHER_API_KEY
 amcap uninstall org.example.weather
+amcap upgrade org.example.weather
 ```
 
 For install, list, uninstall, and env commands, `--user <id>` is optional.
@@ -70,7 +81,9 @@ yanked version requires an explicit version and `--allow-yanked`.
 
 `--env` and `amcap env set` store an encrypted per-user value. It is passed to a
 capability only when that capability requested and received the matching
-`environment.read` grant. `amcap env list` prints key names only. On platforms
+`environment.read` grant. `amcap env list` prints key names only. `env
+default-set` stores an encrypted local fallback secret for that capability;
+user values take precedence and neither value is published. On platforms
 without a host secret protector, encrypted environment storage requires a
 host-provided `SecretProtector` through the Python API.
 
@@ -92,6 +105,10 @@ then run `cd web && npm install && npm run dev`; see
 boundaries.
 
 ## `capability-system` lower-level CLI
+
+Publisher and agent operator are platform workflows, not separate account
+types. A registry account is a publisher identity; its username is also the
+default CLI user ID and the Web Studio Playground user ID.
 
 Run these commands from the repository root (or an installed environment that
 can import the package):

@@ -1,16 +1,43 @@
 # AMCAP Agent API
 
-This folder contains the local HTTP runtime used by Web Studio's Agent Playground and the capability engine it needs. The Playground supplies the signed-in publisher username with each task; do not configure a user ID in `.env`.
+The Agent API is the local runtime used by Web Studio's Agent Playground. It
+accepts a publisher user ID with each task, uses the configured Groq model to
+plan the response, and runs relevant installed or discoverable capabilities in
+Auto Mode. It also stores task history and serves the Web Studio secrets and
+installed-capability views.
 
-## Run
+## Setup
+
+From the repository root, create and activate the project virtual environment,
+install the package and the Agent API dependency, and create the root `.env`:
 
 ```powershell
-\.venv\Scripts\Activate.ps1
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .
 python -m pip install -r amcap_agent/requirements.txt
-Copy-Item .env.example amcap_agent/.env
+Copy-Item .env.example .env
+```
+
+Set `GROQ_API_KEY` in `.env`. Do not put real keys in source control. The root
+`.env` is loaded by the Agent API; `amcap_agent/.env` is an optional local
+fallback for agent-specific settings.
+
+## Start
+
+Start the registry separately, then run the API from the repository root:
+
+```powershell
+python -m capability_system serve
 python -m amcap_agent.agent_api
 ```
 
-Set `GROQ_API_KEY` in `.env`. `CAP_REGISTRY_URL` defaults to `http://127.0.0.1:8765`, and the Agent API listens on `127.0.0.1:8001` by default. `CAP_DATA_DIR` can point the API at the same local data directory used by the CLI.
+The API defaults to `http://127.0.0.1:8001`, the registry defaults to
+`http://127.0.0.1:8765`, and local data defaults to `./.cap_data`. The API
+binds to loopback and accepts browser CORS requests from the local Web Studio
+on port 5173. See the [Agent API reference](../docs/agent-api-v1.md) for
+settings, routes, and security boundaries.
 
-The API provides task submission/history, permission decisions, and per-user secret endpoints. Secret management is exposed in Web Studio's User secrets tab. Capability code and each capability's declared pip dependencies run through the local capability runtime in per-user environments.
+The Playground user is supplied by the signed-in Web Studio publisher. Do not
+set a fixed `CAP_USER_ID` for the API. Per-user secret values are never
+returned by the API; responses include key names only.

@@ -1,6 +1,6 @@
 # Capability Registry Service v1
 
-The reference registry stores verified `.cap` archives and searchable metadata. It does not install dependencies, import capability modules, invoke tools, or run package code. Its only package inspection path is safe archive extraction plus the static validator.
+The reference registry stores verified `.cap` archives and searchable metadata. It does not install dependencies, import capability modules, invoke tools, or run package code. Its only package inspection path is safe archive extraction plus the static validator. Registry validation checks package structure and syntax; the Studio's rule-based security scan is a separate browser workflow and is not run by the registry.
 
 Run the service with:
 
@@ -19,7 +19,7 @@ All routes use `/v1`. JSON responses are UTF-8. Authenticated requests send `Aut
 | `POST /v1/publishers/register` | no | JSON `{ "username", "password", "display_name" }`; creates a publisher. Usernames are case insensitive and unique. Passwords require 12 or more characters. |
 | `POST /v1/sessions` | no | JSON `{ "username", "password" }`; returns a bearer token. |
 | `POST /v1/sessions/revoke` | yes | Revokes the current bearer token. |
-| `GET /v1/capabilities?q=&publisher=&limit=&offset=` | no | Searches capability IDs, names, and descriptions. Yanked versions are omitted from search results. |
+| `GET /v1/capabilities?q=&publisher=&limit=&offset=` | no | Searches capability IDs, names, descriptions, and tags. Yanked versions are omitted from search results. |
 | `GET /v1/capabilities/{id}?limit=&offset=` | no | Inspects a capability and a page of published versions, including yanked versions. |
 | `GET /v1/capabilities/{id}/versions/{version}` | no | Returns version metadata and the complete validated manifest. |
 | `POST /v1/capabilities/{id}/versions` | yes | Uploads the raw ZIP body with `application/vnd.capability+zip`, `application/zip`, or `application/octet-stream`. The package manifest supplies the version. |
@@ -30,6 +30,11 @@ All routes use `/v1`. JSON responses are UTF-8. Authenticated requests send `Aut
 | `GET /v1/health` | no | Returns `{ "status": "ok" }`. |
 
 The first publisher to publish a capability ID becomes its owner. Only that publisher can publish later versions or change version status. A `(capability ID, version)` pair can be published once; its manifest and archive digest are immutable. Capability ownership is based on first claim in this reference service; domain or organization ownership verification is outside v1.
+
+The server enables CORS for local `http://localhost:<port>` and
+`http://127.0.0.1:<port>` browser origins so the Vite Studio can call it
+directly. CORS is not authentication. Publisher writes still require a bearer
+token.
 
 ## Verification and audit
 

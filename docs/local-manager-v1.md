@@ -3,6 +3,11 @@
 `CapabilityManager` combines discovery, package installation, dependency setup,
 and structured tool execution for one local user.
 
+Capability type is inferred from the manifest. A Skills Only capability has
+instruction files and no tools; a Skills + Tools capability has instructions
+and callable tools. Agents can read skill instructions without launching
+capability code. Tool calls go through the local runtime's sandbox executor.
+
 ## Modes
 
 * **Auto Mode** can search the configured registry. When `run` names an
@@ -86,3 +91,11 @@ The default subprocess executor remains an MVP/development backend. It
 sanitizes the child environment and applies timeouts but does not enforce
 filesystem, network, or process permissions at the OS boundary. Production
 hosts can inject a stricter `SandboxExecutor` into `CapabilityRuntime`.
+
+## Web Studio Agent Playground
+
+The local Agent API wraps `CapabilityManager` in Auto Mode and uses the Groq
+client to select conversational answers, skill instructions, or callable
+tools for a submitted task. The signed-in Studio publisher username is passed
+as `user_id`; task history and installations are scoped to that ID. The API
+and its configuration are described in the [Agent API guide](agent-api-v1.md).
