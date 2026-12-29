@@ -15,11 +15,34 @@ from urllib.request import Request, urlopen
 
 from .archive import extract_package
 from .discovery import CapabilityDiscovery
-from .runtime import CapabilityRuntime, RuntimePolicyError
+from .runtime import CapabilityRuntime, MissingSecretsError, RuntimePolicyError
 
 
 class CapabilityManagerError(RuntimeError):
     """A manager operation could not complete under its current mode/policy."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "capability_error",
+        details: dict[str, Any] | None = None,
+        recovery: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = dict(details or {})
+        self.recovery = recovery
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "error": str(self),
+            "error_code": self.code,
+            "details": dict(self.details),
+        }
+        if self.recovery:
+            payload["recovery"] = self.recovery
+        return payload
 
 
 PermissionApprover = Callable[[dict[str, Any]], list[str] | tuple[str, ...]]
@@ -121,12 +144,39 @@ class CapabilityManager:
         """Execute an installed tool. This method never contacts the registry."""
         try:
             if self.runtime.executor is None:
-                raise CapabilityManagerError("no capability executor is configured")
+                raise CapabilityManagerError("no capability executor is configured", code="sandbox_unavailable")
             plan = self.runtime.prepare_execution(self.user_id, capability_id, tool_name)
+        except MissingSecretsError as exc:
+            info = exc.to_dict()
+            raise CapabilityManagerError(
+                str(exc),
+                code="missing_secrets",
+                details={
+                    "capability_id": exc.capability_id,
+                    "missing_keys": list(exc.missing_keys),
+                    "missing_secrets": info["missing_secrets"],
+                },
+                recovery=info["instructions"],
+            ) from exc
         except RuntimePolicyError as exc:
-            raise CapabilityManagerError(str(exc)) from exc
+            raise CapabilityManagerError(str(exc), code="runtime_policy_error") from exc
         self._provision_plan(plan, allow_install=self.mode == "auto")
-        return self.runtime.execute_tool(self.user_id, capability_id, tool_name, tool_input)
+        try:
+            return self.runtime.execute_tool(self.user_id, capability_id, tool_name, tool_input)
+        except MissingSecretsError as exc:
+            info = exc.to_dict()
+            raise CapabilityManagerError(
+                str(exc),
+                code="missing_secrets",
+                details={
+                    "capability_id": exc.capability_id,
+                    "missing_keys": list(exc.missing_keys),
+                    "missing_secrets": info["missing_secrets"],
+                },
+                recovery=info["instructions"],
+            ) from exc
+        except RuntimePolicyError as exc:
+            raise CapabilityManagerError(str(exc), code="runtime_policy_error") from exc
 
     def run(self, capability_id: str, tool_name: str, tool_input: Any) -> Any:
         """Run a tool, installing its latest active registry version in Auto Mode."""
@@ -214,7 +264,7 @@ class CapabilityManager:
         if not installed["manifest"]["runtime"]["dependencies"] or not installed["manifest"]["tools"]:
             return
         tool = installed["manifest"]["tools"][0]
-        plan = self.runtime.prepare_execution(self.user_id, capability_id, tool["name"])
+        plan = self.runtime.prepare_execution(self.user_id, capability_id, tool["name"], validate_secrets=False)
         self._provision_plan(plan, allow_install=True)
 
     def _read_manifest(self, archive: Path) -> dict[str, Any]:

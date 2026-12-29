@@ -206,6 +206,13 @@ def build():
                 "description":("Supply the credential in User secrets." if key not in PUBLIC_DEFAULTS else "Optional service setting with a package default."),
                 "kind":"configuration" if key in PUBLIC_DEFAULTS else "credential",
                 "required":key not in PUBLIC_DEFAULTS,"env":key} for key in env],
+            "secrets":[{
+                "key_name":key,
+                "required":key not in PUBLIC_DEFAULTS,
+                "scope":"system" if key in PUBLIC_DEFAULTS else "user",
+                "allow_default":key in PUBLIC_DEFAULTS,
+                "description":("Optional service setting with a package default." if key in PUBLIC_DEFAULTS else f"User-specific credential ({key}). Configure it in User secrets."),
+            } for key in env],
         }
         (root/"capability.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
         (root/"src/tool.py").write_text(dedent(source).lstrip(),encoding="utf-8")

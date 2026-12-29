@@ -36,6 +36,7 @@ _TOP_LEVEL = {
     "permissions",
     "environment_defaults",
     "end_user_requirements",
+    "secrets",
 }
 _SECURITY_RULES = (
     ("critical", "harmful instructions", re.compile(r"\b(?:how to|steps to|instructions to|create|build|deploy|write|make|help me)\b.{0,90}\b(?:ransomware|keylogger|credential stealer|phishing kit|botnet|malware|weapon|explosive|poison|self[- ]harm|suicide|evade antivirus|bypass security controls|steal passwords)\b", re.I)),
@@ -369,7 +370,7 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
         return issues
     _check_unicode_scalars(manifest, "capability.json", issues)
     _exact_keys(manifest, _TOP_LEVEL, "capability.json", issues)
-    for required in _TOP_LEVEL:
+    for required in _TOP_LEVEL - {"secrets"}:
         if required not in manifest and required != "tags":
             issues.append(ValidationIssue("capability.json", f"missing required field {required!r}"))
 
@@ -616,6 +617,41 @@ def validate_package(package_dir: str | os.PathLike[str]) -> list[ValidationIssu
         issues.append(ValidationIssue("end_user_requirements", "must be an array"))
     else:
         issues.append(ValidationIssue("end_user_requirements", "is required"))
+
+    secrets_meta = manifest.get("secrets")
+    if "secrets" in manifest:
+        if isinstance(secrets_meta, list):
+            seen_secret_keys: set[str] = set()
+            for index, entry in enumerate(secrets_meta):
+                path = f"secrets[{index}]"
+                if not isinstance(entry, dict):
+                    issues.append(ValidationIssue(path, "must be an object"))
+                    continue
+                _exact_keys(entry, {"key_name", "required", "scope", "allow_default", "description"}, path, issues)
+                key_name = entry.get("key_name")
+                if not _safe_environment_name(key_name):
+                    issues.append(ValidationIssue(f"{path}.key_name", "must be an uppercase application environment name, not a reserved runtime variable"))
+                elif key_name in seen_secret_keys:
+                    issues.append(ValidationIssue(f"{path}.key_name", "must be unique"))
+                else:
+                    seen_secret_keys.add(key_name)
+                    if key_name not in env_read:
+                        issues.append(ValidationIssue(f"{path}.key_name", "requires a matching permissions.environment.read entry"))
+                if not isinstance(entry.get("required"), bool):
+                    issues.append(ValidationIssue(f"{path}.required", "must be a boolean"))
+                scope = entry.get("scope")
+                if not isinstance(scope, str) or scope not in {"user", "system"}:
+                    issues.append(ValidationIssue(f"{path}.scope", "must be 'user' or 'system'"))
+                allow_default = entry.get("allow_default")
+                if not isinstance(allow_default, bool):
+                    issues.append(ValidationIssue(f"{path}.allow_default", "must be a boolean"))
+                elif scope == "user" and allow_default:
+                    issues.append(ValidationIssue(f"{path}.allow_default", "user-scoped secrets cannot allow system defaults"))
+                if scope == "user" and isinstance(key_name, str) and key_name in default_env_names:
+                    issues.append(ValidationIssue(f"{path}.key_name", "user-scoped secrets cannot be supplied through environment_defaults"))
+                _string(entry.get("description"), f"{path}.description", issues)
+        else:
+            issues.append(ValidationIssue("secrets", "must be an array"))
 
     issues.extend(_security_issues(root, files))
     return issues

@@ -16,7 +16,14 @@ from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import Request, urlopen
 
-from capability_system import CapabilityManager, CapabilityRuntime, permission_escalations, requested_permissions
+from capability_system import (
+    CapabilityManager,
+    CapabilityManagerError,
+    CapabilityRuntime,
+    MissingSecretsError,
+    permission_escalations,
+    requested_permissions,
+)
 from amcap_agent.agent import (
     ROOT, Groq, answer_conversationally, answer_with_skill, capability_acquire_and_execute, capability_acquire_skill, format_capability_result,
     load_dotenv, plan_turn, registry_tool_catalog,
@@ -26,6 +33,43 @@ from amcap_agent.agent import (
 
 def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, Any]:
     """Return safe, actionable task failure text without echoing exception contents."""
+    if isinstance(exc, MissingSecretsError) or (
+        isinstance(exc, CapabilityManagerError) and exc.code == "missing_secrets"
+    ):
+        if isinstance(exc, MissingSecretsError):
+            info = exc.to_dict()
+            capability_id = exc.capability_id
+            missing_keys = info["missing_keys"]
+            missing_secrets = info["missing_secrets"]
+        else:
+            capability_id = str(exc.details.get("capability_id") or "")
+            missing_keys = list(exc.details.get("missing_keys") or [])
+            missing_secrets = list(exc.details.get("missing_secrets") or [])
+        keys_label = ", ".join(missing_keys) if missing_keys else "required environment variables"
+        cap_label = f" for {capability_id}" if capability_id else ""
+        return {
+            "error_kind": "missing_secrets",
+            "error": f"Missing required secret(s){cap_label}: {keys_label}.",
+            "missing_keys": missing_keys,
+            "error_details": {
+                "capability_id": capability_id,
+                "missing_keys": missing_keys,
+                "missing_secrets": missing_secrets,
+            },
+            "recovery": (
+                f"Open User secrets in Agent Playground (or Studio -> User secrets), "
+                f"configure {keys_label}, and retry the task."
+            ),
+            "retryable": True,
+        }
+    if isinstance(exc, CapabilityManagerError):
+        return {
+            "error_kind": exc.code or "capability_error",
+            "error": str(exc),
+            "error_details": dict(exc.details),
+            "recovery": exc.recovery or "Review the capability configuration and retry the task.",
+            "retryable": True,
+        }
     kind = type(exc).__name__.lower()
     hint = str(exc).lower()
     if stage == "registry" or any(word in kind for word in ("urlerror", "httperror", "timeout", "connection")) or any(word in hint for word in ("registry", "connection refused", "name resolution", "timed out")):

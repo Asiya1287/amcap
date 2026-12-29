@@ -6,6 +6,7 @@ from .registry import Registry, RegistryError
 from .runtime import (
     CapabilityRuntime,
     ExecutionPlan,
+    MissingSecretsError,
     PermissionEscalation,
     RuntimePolicyError,
     SandboxExecutor,
@@ -15,6 +16,7 @@ from .runtime import (
     permission_escalations,
     requested_permissions,
     scope_covers,
+    secret_requirements,
 )
 from .validator import ValidationIssue, validate_package
 from .structured import StructuredValueError, normalize_tool_output, validate_tool_input
@@ -31,6 +33,7 @@ __all__ = [
     "CapabilityDiscovery",
     "DiscoveryError",
     "ExecutionPlan",
+    "MissingSecretsError",
     "PermissionEscalation",
     "RuntimePolicyError",
     "SandboxExecutor",
@@ -54,4 +57,5 @@ __all__ = [
     "permission_escalations",
     "requested_permissions",
     "scope_covers",
+    "secret_requirements",
 ]

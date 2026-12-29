@@ -157,7 +157,7 @@ def test_private_secret_is_redacted_from_execution_errors(tmp_path: Path) -> Non
     archive = pack_package(package, tmp_path / "error-test.cap")
     runtime = CapabilityRuntime(tmp_path / "error-runtime", secret_protector=TestSecretProtector(), executor=ErrorExecutor(secret))
     runtime.install_archive("user-1", archive, approved_permissions=["environment.read:API_TOKEN"])
-    runtime.set_local_default_secret("org.example.test", "API_TOKEN", secret)
+    runtime.set_user_environment("user-1", "API_TOKEN", secret)
 
     with pytest.raises(ToolExecutionError) as caught:
         runtime.execute_tool("user-1", "org.example.test", "combine", {"left": 1, "right": 2})

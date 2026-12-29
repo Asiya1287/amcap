@@ -84,5 +84,21 @@
       "required": false,
       "env": "AMCAP_CALENDAR_URL"
     }
+  ],
+  "secrets": [
+    {
+      "key_name": "AMCAP_CALENDAR_TOKEN",
+      "required": true,
+      "scope": "user",
+      "allow_default": false,
+      "description": "User-specific credential (AMCAP_CALENDAR_TOKEN). Configure it in User secrets."
+    },
+    {
+      "key_name": "AMCAP_CALENDAR_URL",
+      "required": false,
+      "scope": "system",
+      "allow_default": true,
+      "description": "Optional service setting with a package default."
+    }
   ]
 }

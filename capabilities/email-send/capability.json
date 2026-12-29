@@ -102,5 +102,35 @@
       "required": false,
       "env": "AMCAP_SMTP_PORT"
     }
+  ],
+  "secrets": [
+    {
+      "key_name": "AMCAP_MAIL_USER",
+      "required": true,
+      "scope": "user",
+      "allow_default": false,
+      "description": "User-specific credential (AMCAP_MAIL_USER). Configure it in User secrets."
+    },
+    {
+      "key_name": "AMCAP_MAIL_PASSWORD",
+      "required": true,
+      "scope": "user",
+      "allow_default": false,
+      "description": "User-specific credential (AMCAP_MAIL_PASSWORD). Configure it in User secrets."
+    },
+    {
+      "key_name": "AMCAP_SMTP_HOST",
+      "required": false,
+      "scope": "system",
+      "allow_default": true,
+      "description": "Optional service setting with a package default."
+    },
+    {
+      "key_name": "AMCAP_SMTP_PORT",
+      "required": false,
+      "scope": "system",
+      "allow_default": true,
+      "description": "Optional service setting with a package default."
+    }
   ]
 }

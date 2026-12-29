@@ -46,6 +46,40 @@ class RuntimePolicyError(Exception):
     """A per-user runtime policy or installation error."""
 
 
+class MissingSecretsError(RuntimePolicyError):
+    """Raised when one or more required secrets/environment variables are missing."""
+
+    def __init__(
+        self,
+        capability_id: str,
+        missing: list[dict[str, Any]],
+        *,
+        user_id: str | None = None,
+    ) -> None:
+        self.capability_id = capability_id
+        self.missing = tuple(dict(item) for item in missing)
+        self.missing_keys = tuple(item["key_name"] for item in missing)
+        self.user_id = user_id
+        keys_text = ", ".join(self.missing_keys)
+        super().__init__(
+            f"Missing required secret(s) for {capability_id}: {keys_text}. "
+            "Configure them in User secrets and retry."
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "error_code": "missing_secrets",
+            "capability_id": self.capability_id,
+            "missing_keys": list(self.missing_keys),
+            "missing_secrets": [dict(item) for item in self.missing],
+            "message": str(self),
+            "instructions": (
+                f"Open User secrets in Agent Playground (or POST /v1/secrets) and configure: "
+                f"{', '.join(self.missing_keys)}."
+            ),
+        }
+
+
 class PermissionEscalation(RuntimePolicyError):
     """Raised when an upgrade asks for scopes beyond the installed version."""
 
@@ -203,6 +237,51 @@ def _user_key(user_id: str) -> str:
 
 
 _LOCAL_DEFAULT_KEY = hashlib.sha256(b"capability-system/local-default-secrets/v1").hexdigest()
+
+
+def secret_requirements(manifest: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return normalized secret metadata keyed by environment variable name."""
+    specs: dict[str, dict[str, Any]] = {}
+    for entry in manifest.get("secrets") or ():
+        if isinstance(entry, dict) and isinstance(entry.get("key_name"), str):
+            key_name = entry["key_name"]
+            scope = entry.get("scope") if entry.get("scope") in {"user", "system"} else "user"
+            allow_default = bool(entry.get("allow_default", False)) if scope == "system" else False
+            specs[key_name] = {
+                "key_name": key_name,
+                "required": bool(entry.get("required", False)),
+                "scope": scope,
+                "allow_default": allow_default,
+                "description": str(entry.get("description") or ""),
+            }
+    for entry in manifest.get("end_user_requirements") or ():
+        if not isinstance(entry, dict):
+            continue
+        env_name = entry.get("key_name") or entry.get("env")
+        if not isinstance(env_name, str) or not env_name or env_name in specs:
+            continue
+        is_credential = entry.get("kind") == "credential"
+        scope = entry.get("scope") if entry.get("scope") in {"user", "system"} else ("user" if is_credential else "system")
+        allow_default = False if scope == "user" else bool(entry.get("allow_default", True))
+        specs[env_name] = {
+            "key_name": env_name,
+            "required": bool(entry.get("required", False)),
+            "scope": scope,
+            "allow_default": allow_default,
+            "description": str(entry.get("description") or ""),
+        }
+    defaults = manifest.get("environment_defaults") or {}
+    if isinstance(defaults, Mapping):
+        for key_name in defaults:
+            if isinstance(key_name, str) and key_name not in specs:
+                specs[key_name] = {
+                    "key_name": key_name,
+                    "required": False,
+                    "scope": "system",
+                    "allow_default": True,
+                    "description": "",
+                }
+    return specs
 
 
 def _reserved_environment_name(name: str) -> bool:
@@ -886,7 +965,14 @@ class CapabilityRuntime:
                 result[name] = value
         return result
 
-    def prepare_execution(self, user_id: str, capability_id: str, tool_name: str) -> ExecutionPlan:
+    def prepare_execution(
+        self,
+        user_id: str,
+        capability_id: str,
+        tool_name: str,
+        *,
+        validate_secrets: bool = True,
+    ) -> ExecutionPlan:
         key = _user_key(user_id)
         state = self._get_state(key, capability_id)
         if state is None:
@@ -917,10 +1003,11 @@ class CapabilityRuntime:
             if _split_scope(permission)[0] == "environment.read"
         }
         defaults = manifest.get("environment_defaults", {})
-        secrets = self._read_secrets(
-            _LOCAL_DEFAULT_KEY, capability_id, allowed_env
-        )
-        secrets.update(self._read_secrets(key, capability_id, allowed_env))
+        user_secrets = self._read_secrets(key, capability_id, allowed_env)
+        local_default_secrets = self._read_secrets(_LOCAL_DEFAULT_KEY, capability_id, allowed_env)
+        secret_specs = secret_requirements(manifest)
+        resolved_private: dict[str, str] = {}
+        missing_secrets: list[dict[str, Any]] = []
         environment: dict[str, str] = {}
         if os.name == "nt":
             # Windows networking needs the OS directory in the child environment.
@@ -933,14 +1020,35 @@ class CapabilityRuntime:
         for name in sorted(allowed_env):
             if _reserved_environment_name(name):
                 raise RuntimePolicyError(f"reserved environment variable {name} cannot enter capability execution")
-            if name in secrets:
-                environment[name] = secrets[name]
-            elif name in defaults:
-                default_value = _default_to_environment_string(defaults[name])
-                if default_value is not None:
-                    if "\x00" in default_value:
-                        raise RuntimePolicyError(f"default environment value for {name} contains NUL")
-                    environment[name] = default_value
+            spec = secret_specs.get(
+                name,
+                {"key_name": name, "required": False, "scope": "user", "allow_default": False, "description": ""},
+            )
+            if name in user_secrets:
+                environment[name] = user_secrets[name]
+                resolved_private[name] = user_secrets[name]
+            elif spec.get("scope") == "system" and spec.get("allow_default") is True:
+                if name in local_default_secrets:
+                    environment[name] = local_default_secrets[name]
+                    resolved_private[name] = local_default_secrets[name]
+                elif name in defaults:
+                    default_value = _default_to_environment_string(defaults[name])
+                    if default_value is not None:
+                        if "\x00" in default_value:
+                            raise RuntimePolicyError(f"default environment value for {name} contains NUL")
+                        environment[name] = default_value
+            if validate_secrets and spec.get("required") and name not in environment:
+                missing_secrets.append(dict(spec))
+
+        if validate_secrets:
+            for spec in secret_specs.values():
+                key_name = spec["key_name"]
+                if spec.get("required") and key_name not in environment and not any(
+                    item["key_name"] == key_name for item in missing_secrets
+                ):
+                    missing_secrets.append(dict(spec))
+            if missing_secrets:
+                raise MissingSecretsError(capability_id, missing_secrets, user_id=user_id)
 
         workdir = self._user_root(key) / "work" / capability_id
         self._ensure_directory(workdir)
@@ -960,7 +1068,7 @@ class CapabilityRuntime:
             dependencies=tuple(manifest["runtime"]["dependencies"]),
             environment=MappingProxyType(environment),
             effective_permissions=effective,
-            private_environment=MappingProxyType(secrets),
+            private_environment=MappingProxyType(resolved_private),
         )
 
     def execute_tool(self, user_id: str, capability_id: str, tool_name: str, tool_input: Any) -> Any:

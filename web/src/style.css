@@ -23,3 +23,10 @@
 .environment-requirements p,.environment-requirements li span,.environment-requirements li small{color:#52665a;font-size:13px}
 .environment-requirements ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .environment-requirements li{display:grid;gap:4px;padding:10px;background:#f1f6f2;border-radius:7px;overflow-wrap:anywhere}
+.task-failure{margin:14px 0;padding:16px;border:1px solid #e7c5bf;border-radius:12px;background:#fff7f5;color:#672c23;overflow-wrap:anywhere}
+.task-failure-heading{display:flex;align-items:center;gap:10px}
+.task-failure-icon{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:50%;background:#f5d8d1;font-weight:800}
+.task-failure-heading small{color:#894b40;font-weight:650}
+.task-failure h4,.task-failure p{margin:3px 0}
+.task-failure-next{margin:12px 0;padding:10px 12px;border-left:3px solid #c98e7d;background:#fcece7;border-radius:6px}
+.task-failure button{margin-top:8px}

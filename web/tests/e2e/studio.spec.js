@@ -78,6 +78,51 @@ async function signIn(page) {
   await expect(page.getByRole('button', { name: 'Agent Playground' })).toBeVisible();
 }
 
+test('task failure shows recovery guidance in history', async ({ page }) => {
+  await mockApis(page, { tasks: [{
+    id: 'failed-task', user_id: publisher.username, prompt: 'Prepare a report',
+    status: 'failed', created_at: 1735689600, logs: [],
+    error_kind: 'execution_failure', error: 'The capability could not finish.',
+    recovery: 'Review the capability configuration and retry.', retryable: true
+  }] });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Agent Playground' }).click();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'View logs & result' }).click();
+  const failure = page.getByRole('alert', { name: 'Task failure' });
+  await expect(failure).toContainText('Capability execution');
+  await expect(failure).toContainText('Review the capability configuration and retry.');
+  await expect(failure.getByRole('button', { name: 'Retry task' })).toBeEnabled();
+});
+
+test('missing secret failure shows exact env keys and opens User secrets in Playground', async ({ page }) => {
+  await mockApis(page, { tasks: [{
+    id: 'missing-secret-task', user_id: publisher.username, prompt: 'Sync my Gmail inbox',
+    status: 'failed', created_at: 1735689600, logs: [],
+    error_kind: 'missing_secrets',
+    error: 'Missing required secret(s) for org.example.gmail-sync: GMAIL_OAUTH_TOKEN.',
+    missing_keys: ['GMAIL_OAUTH_TOKEN'],
+    error_details: {
+      capability_id: 'org.example.gmail-sync',
+      missing_keys: ['GMAIL_OAUTH_TOKEN'],
+      missing_secrets: [{ key_name: 'GMAIL_OAUTH_TOKEN', required: true, scope: 'user', allow_default: false, description: 'Personal Gmail OAuth token.' }]
+    },
+    recovery: 'Open User secrets in Agent Playground (or Studio -> User secrets), configure GMAIL_OAUTH_TOKEN, and retry the task.',
+    retryable: true
+  }] });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Agent Playground' }).click();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'View logs & result' }).click();
+  const failure = page.getByRole('alert', { name: 'Task failure' });
+  await expect(failure).toContainText('Missing secrets');
+  await expect(failure).toContainText('GMAIL_OAUTH_TOKEN');
+  await expect(failure).toContainText('User secret');
+  await expect(failure).toContainText('Personal Gmail OAuth token.');
+  await failure.getByRole('button', { name: 'Open User secrets' }).click();
+  await expect(page.getByRole('heading', { name: 'Per-user secrets' })).toBeVisible();
+});
+
 test('inspection shows environment names and default status without values', async ({ page }) => {
   await mockApis(page, { items: [{ id: capabilityId, name: 'E2E Guide', latest_version: '0.1.0' }] });
   const configured = {
