@@ -78,6 +78,34 @@ async function signIn(page) {
   await expect(page.getByRole('button', { name: 'Agent Playground' })).toBeVisible();
 }
 
+test('inspection shows environment names and default status without values', async ({ page }) => {
+  await mockApis(page, { items: [{ id: capabilityId, name: 'E2E Guide', latest_version: '0.1.0' }] });
+  const configured = {
+    ...manifest,
+    permissions: { ...manifest.permissions, environment: { read: ['SERVICE_KEY', 'SERVICE_REGION'] } },
+    environment_defaults: { SERVICE_REGION: 'private-example-value' },
+    end_user_requirements: [
+      { id: 'service-key', kind: 'credential', required: true, env: 'SERVICE_KEY', description: 'Service credential.' },
+      { id: 'service-region', kind: 'configuration', required: false, env: 'SERVICE_REGION' }
+    ]
+  };
+  await page.route(`http://127.0.0.1:8765/v1/capabilities/${capabilityId}**`, async route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ json: path.includes('/versions/') ? { manifest: configured } : {
+      id: capabilityId, versions: [{ version: '0.1.0', status: 'active' }]
+    } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Inspect', exact: true }).click();
+  const section = page.getByRole('region', { name: 'Environment requirements' });
+  await expect(section.getByText('SERVICE_KEY')).toBeVisible();
+  await expect(section.getByText('Required · Credential')).toBeVisible();
+  await expect(section.getByText('No package default declared')).toBeVisible();
+  await expect(section.getByText('Optional · Configuration')).toBeVisible();
+  await expect(section.getByText('Package default declared', { exact: true })).toBeVisible();
+  await expect(section).not.toContainText('private-example-value');
+});
+
 test('login, logout and protected navigation stay consistent', async ({ page }) => {
   await mockApis(page);
   await page.goto('/');

@@ -922,6 +922,14 @@ class CapabilityRuntime:
         )
         secrets.update(self._read_secrets(key, capability_id, allowed_env))
         environment: dict[str, str] = {}
+        if os.name == "nt":
+            # Windows networking needs the OS directory in the child environment.
+            # Obtain it from Windows without copying the host environment.
+            buffer = ctypes.create_unicode_buffer(32768)
+            length = ctypes.windll.kernel32.GetWindowsDirectoryW(buffer, len(buffer))
+            if not length or length >= len(buffer):
+                raise RuntimePolicyError("could not resolve the Windows system directory")
+            environment["SystemRoot"] = buffer.value
         for name in sorted(allowed_env):
             if _reserved_environment_name(name):
                 raise RuntimePolicyError(f"reserved environment variable {name} cannot enter capability execution")

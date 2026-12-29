@@ -213,6 +213,7 @@ Web Studio manually.
 
 - [VPS deployment guide](docs/vps-deployment.md)
 - [AMCAP capability catalog](docs/capability-catalog.md)
+- [Email and calendar integrations](docs/integration-capabilities.md)
 - [Capability package format](docs/package-format-v1.md)
 - [Registry service and HTTP API](docs/registry-service-v1.md)
 - [Agent API and Playground endpoints](docs/agent-api-v1.md)
