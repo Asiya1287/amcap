@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .archive import PackageError, extract_package, pack_package
@@ -12,6 +13,16 @@ from .runtime import CapabilityRuntime
 from .manager import CapabilityManager
 from .mcp_server import LocalMCPServer
 from .validator import validate_package
+
+
+def _port(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("port must be an integer") from exc
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 0 and 65535")
+    return port
 
 
 def main() -> int:
@@ -26,10 +37,10 @@ def main() -> int:
     unpack_parser.add_argument("archive_path")
     unpack_parser.add_argument("destination_dir")
     serve_parser = commands.add_parser("serve", help="run the capability registry HTTP service")
-    serve_parser.add_argument("--database", default="registry-data/registry.sqlite3")
-    serve_parser.add_argument("--storage", default="registry-data")
-    serve_parser.add_argument("--host", default="127.0.0.1")
-    serve_parser.add_argument("--port", type=int, default=8765)
+    serve_parser.add_argument("--database", default=os.environ.get("CAP_REGISTRY_DATABASE") or "registry-data/registry.sqlite3")
+    serve_parser.add_argument("--storage", default=os.environ.get("CAP_REGISTRY_STORAGE") or "registry-data")
+    serve_parser.add_argument("--host", default=os.environ.get("CAP_REGISTRY_HOST") or "127.0.0.1")
+    serve_parser.add_argument("--port", type=_port, default=os.environ.get("CAP_REGISTRY_PORT") or "8765")
     mcp_parser = commands.add_parser("mcp", help="run the local capability manager MCP server over stdio")
     mcp_parser.add_argument("--root", default="capability-data")
     mcp_parser.add_argument("--user", required=True)

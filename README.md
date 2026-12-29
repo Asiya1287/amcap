@@ -211,6 +211,7 @@ Web Studio manually.
 
 ## More documentation
 
+- [VPS deployment guide](docs/vps-deployment.md)
 - [Capability package format](docs/package-format-v1.md)
 - [Registry service and HTTP API](docs/registry-service-v1.md)
 - [Agent API and Playground endpoints](docs/agent-api-v1.md)
