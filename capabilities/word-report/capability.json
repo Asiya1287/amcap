@@ -1,0 +1,73 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.word-report",
+  "name": "Word report",
+  "version": "1.0.1",
+  "description": "Create a formatted Word report.",
+  "license": "MIT",
+  "tags": [
+    "word-report"
+  ],
+  "skills": [
+    {
+      "name": "word-report",
+      "description": "Create a formatted Word report.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Create a formatted Word report.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "paragraphs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "filename",
+          "title",
+          "paragraphs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": [
+      "python-docx>=1.1,<2"
+    ]
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": [
+        "outputs/**"
+      ]
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

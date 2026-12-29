@@ -21,3 +21,6 @@ packages = ["capability_system", "capability_system.studio"]
 
 [tool.setuptools.package-data]
 capability_system = ["studio/*.html", "studio/*.css", "studio/*.js"]
+
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"

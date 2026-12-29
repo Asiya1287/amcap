@@ -1,0 +1,58 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.word-count",
+  "name": "Word count",
+  "version": "1.0.1",
+  "description": "Count words and characters in text.",
+  "license": "MIT",
+  "tags": [
+    "word-count"
+  ],
+  "skills": [
+    {
+      "name": "word-count",
+      "description": "Count words and characters in text.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Count words and characters in text.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

@@ -1,0 +1,65 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.budget-total",
+  "name": "Budget total",
+  "version": "1.0.1",
+  "description": "Calculate line item totals and a tax amount.",
+  "license": "MIT",
+  "tags": [
+    "budget-total"
+  ],
+  "skills": [
+    {
+      "name": "budget-total",
+      "description": "Calculate line item totals and a tax amount.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Calculate line item totals and a tax amount.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "tax_rate": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "prices",
+          "tax_rate"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

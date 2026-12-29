@@ -1,0 +1,66 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.unit-converter",
+  "name": "Length converter",
+  "version": "1.0.1",
+  "description": "Convert between meters, kilometers and centimeters.",
+  "license": "MIT",
+  "tags": [
+    "unit-converter"
+  ],
+  "skills": [
+    {
+      "name": "unit-converter",
+      "description": "Convert between meters, kilometers and centimeters.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Convert between meters, kilometers and centimeters.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "number"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "source",
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

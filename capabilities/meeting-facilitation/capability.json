@@ -1,0 +1,40 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.meeting-facilitation",
+  "name": "Meeting facilitation",
+  "version": "1.0.0",
+  "description": "Prepare and summarize productive meetings.",
+  "license": "MIT",
+  "tags": [
+    "meeting-facilitation"
+  ],
+  "skills": [
+    {
+      "name": "meeting-facilitation",
+      "description": "Prepare and summarize productive meetings.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

@@ -1,0 +1,40 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.retrospective",
+  "name": "Project retrospective",
+  "version": "1.0.0",
+  "description": "Facilitate a constructive retrospective.",
+  "license": "MIT",
+  "tags": [
+    "retrospective"
+  ],
+  "skills": [
+    {
+      "name": "retrospective",
+      "description": "Facilitate a constructive retrospective.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

@@ -1,0 +1,1 @@
+Use the run tool to build a structured checklist from task names. Collect the required inputs first. Report validation errors clearly and return the tool result to the user. For file outputs, provide the returned path.

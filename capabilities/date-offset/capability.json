@@ -1,0 +1,62 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.date-offset",
+  "name": "Date offset",
+  "version": "1.0.1",
+  "description": "Add days to an ISO date.",
+  "license": "MIT",
+  "tags": [
+    "date-offset"
+  ],
+  "skills": [
+    {
+      "name": "date-offset",
+      "description": "Add days to an ISO date.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Add days to an ISO date.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "days"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

@@ -1,0 +1,40 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.data-storytelling",
+  "name": "Data storytelling",
+  "version": "1.0.0",
+  "description": "Explain supplied data for a business audience.",
+  "license": "MIT",
+  "tags": [
+    "data-storytelling"
+  ],
+  "skills": [
+    {
+      "name": "data-storytelling",
+      "description": "Explain supplied data for a business audience.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

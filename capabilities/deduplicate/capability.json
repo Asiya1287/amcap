@@ -1,0 +1,61 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.deduplicate",
+  "name": "Unique items",
+  "version": "1.0.1",
+  "description": "Remove duplicate strings while preserving order.",
+  "license": "MIT",
+  "tags": [
+    "deduplicate"
+  ],
+  "skills": [
+    {
+      "name": "deduplicate",
+      "description": "Remove duplicate strings while preserving order.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Remove duplicate strings while preserving order.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

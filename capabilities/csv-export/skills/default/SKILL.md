@@ -1,0 +1,1 @@
+Use the run tool to write tabular rows to a CSV file. Collect the required inputs first. Report validation errors clearly and return the tool result to the user. For file outputs, provide the returned path.

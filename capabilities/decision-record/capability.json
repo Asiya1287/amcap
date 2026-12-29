@@ -1,0 +1,40 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.decision-record",
+  "name": "Decision records",
+  "version": "1.0.0",
+  "description": "Document tradeoffs and decisions.",
+  "license": "MIT",
+  "tags": [
+    "decision-record"
+  ],
+  "skills": [
+    {
+      "name": "decision-record",
+      "description": "Document tradeoffs and decisions.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

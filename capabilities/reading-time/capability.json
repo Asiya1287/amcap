@@ -1,0 +1,62 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.reading-time",
+  "name": "Reading time",
+  "version": "1.0.1",
+  "description": "Estimate reading time at a chosen pace.",
+  "license": "MIT",
+  "tags": [
+    "reading-time"
+  ],
+  "skills": [
+    {
+      "name": "reading-time",
+      "description": "Estimate reading time at a chosen pace.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Estimate reading time at a chosen pace.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "words_per_minute": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "text",
+          "words_per_minute"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

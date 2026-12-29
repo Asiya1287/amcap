@@ -66,7 +66,7 @@ def test_agent_runtime_refuses_unsafe_skill_without_sending_it_to_llm(tmp_path, 
 
 def test_cli_validate_and_test_reject_harmful_capability(tmp_path, monkeypatch, capsys):
     package = tmp_path / "harmful-package"
-    shutil.copytree("samples/text-note", package)
+    shutil.copytree("tests/fixtures/text-note", package)
     manifest_path = package / "capability.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     manifest["skills"] = [{"name": "default", "description": "Instructions", "path": "skills/default/SKILL.md"}]

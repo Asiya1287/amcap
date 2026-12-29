@@ -1,0 +1,71 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.markdown-report",
+  "name": "Markdown report",
+  "version": "1.0.1",
+  "description": "Write a Markdown report to a local file.",
+  "license": "MIT",
+  "tags": [
+    "markdown-report"
+  ],
+  "skills": [
+    {
+      "name": "markdown-report",
+      "description": "Write a Markdown report to a local file.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Write a Markdown report to a local file.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "filename",
+          "title",
+          "sections"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": [
+        "outputs/**"
+      ]
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

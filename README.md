@@ -212,6 +212,7 @@ Web Studio manually.
 ## More documentation
 
 - [VPS deployment guide](docs/vps-deployment.md)
+- [AMCAP capability catalog](docs/capability-catalog.md)
 - [Capability package format](docs/package-format-v1.md)
 - [Registry service and HTTP API](docs/registry-service-v1.md)
 - [Agent API and Playground endpoints](docs/agent-api-v1.md)
@@ -221,4 +222,3 @@ Web Studio manually.
 - [External agent integration guide](docs/external-agent-integration.md)
 - [CLI reference](docs/cap-cli-v1.md)
 - [Web Studio guide](docs/web-studio-v1.md)
-- [Runnable samples](samples/)

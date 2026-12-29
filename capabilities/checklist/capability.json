@@ -1,0 +1,61 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.checklist",
+  "name": "Checklist builder",
+  "version": "1.0.1",
+  "description": "Build a structured checklist from task names.",
+  "license": "MIT",
+  "tags": [
+    "checklist"
+  ],
+  "skills": [
+    {
+      "name": "checklist",
+      "description": "Build a structured checklist from task names.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "run",
+      "description": "Build a structured checklist from task names.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": []
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": []
+    }
+  },
+  "environment_defaults": {},
+  "end_user_requirements": []
+}

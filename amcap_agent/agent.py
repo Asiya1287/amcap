@@ -199,6 +199,16 @@ def repair_capability_plan(plan: dict[str, Any], catalog: list[dict[str, Any]], 
     schema = tool.get("input_schema", {})
     props = schema.get("properties", {}) if isinstance(schema, dict) else {}
     required = schema.get("required", []) if isinstance(schema, dict) else []
+    # Preserve explicitly supplied structured inputs when they match the tool's
+    # declared fields. Models sometimes rename or omit keys in their plan.
+    supplied = re.search(r"\bInputs:\s*(\{)", prompt, re.IGNORECASE)
+    if supplied:
+        try:
+            explicit, _ = json.JSONDecoder().raw_decode(prompt[supplied.start(1):])
+            if isinstance(explicit, dict) and set(required) <= set(explicit) <= set(props):
+                args = explicit
+        except json.JSONDecodeError:
+            pass
     capability_name = str(capability.get("name") or capability.get("id", "capability").split(".")[-1]).replace("-", " ")
     slug = re.sub(r"[^a-z0-9_-]+", "-", str(capability.get("id", "capability").split(".")[-1]).casefold()).strip("-") or "capability"
     title_match = re.search(r"\b(?:titled|called)\s+(.+?)(?:\s+(?:that|and|with|saying)\b|[.!?]|$)", prompt, re.IGNORECASE)
