@@ -1,13 +1,27 @@
 # AMCAP Capability Platform
 
-AMCAP is a framework-independent platform for publishing, discovering, and
-running reusable capabilities. A capability can provide written agent
-instructions (**Skills Only**) or instructions plus callable Python tools
-(**Skills + Tools**).
+**Build an agent capability once. Version it immutably. Run it anywhere.**
 
-The repository includes a package format and validator, an immutable HTTP
-registry, per-user local installation and execution, the `amcap` operator CLI,
-a Groq-backed Agent API, and the browser-based Web Studio.
+AMCAP is a framework-independent platform for packaging, publishing,
+discovering, and executing reusable AI agent capabilities. Whether a capability
+provides pure written instructions (**Skills Only**) or instructions paired with
+callable Python tools (**Skills + Tools**), AMCAP gives teams a single,
+portable standard—decoupled from any specific LLM provider or agent framework.
+
+The repository ships as a complete, end-to-end ecosystem:
+- **Package Format & Validator**: Self-contained `.cap` archives with manifests, tool schemas, dependency declarations, and permission requests.
+- **Immutable HTTP Registry**: Publisher accounts, versioned archive distribution, search, and audit logging—without ever executing untrusted code on the registry server.
+- **Isolated Local Runtime**: Per-user installations, per-capability virtual environments, encrypted secret storage, and explicit permission grants.
+- **Groq-Backed Agent API**: Powers **Auto Mode** (on-demand discovery & execution) and **Manual Mode** (offline, pre-installed capabilities).
+- **Web Studio & `amcap` CLI**: A browser-based IDE for authoring, security-scanning, testing, and publishing, paired with a scriptable `--json`-capable CLI.
+
+## Why AMCAP?
+
+- **Framework-Agnostic Portability**: Write a capability once and consume it from Python, an MCP server, LangChain/LangGraph, or the built-in Agent Playground—no vendor lock-in.
+- **Immutable, Auditable Releases**: Every `(capability ID, version)` pair is immutable once published, with publisher audit trails and rule-based security scanning in Web Studio.
+- **Per-User Isolation & Encrypted Secrets**: Multiple users on the same host get isolated installs, independent permission grants, and locally encrypted credentials that are never uploaded to the registry.
+- **Online Auto Mode & Offline Manual Mode**: Agents can dynamically discover and install capabilities on demand, or run strictly offline using only pre-approved local packages.
+- **Zero-Execution Registry**: The registry only stores and serves verified archives—execution always happens locally under the operator's control.
 
 ## What runs where
 
@@ -48,9 +62,19 @@ permissions at the OS boundary.
 
 ## Install and configure
 
-From the repository root, create a virtual environment and install the Python
-project and Agent API dependency:
+### 1. Python environment & dependencies
 
+**Linux / macOS (bash):**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m pip install -r amcap_agent/requirements.txt
+cp .env.example .env
+```
+
+**Windows (PowerShell):**
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -60,11 +84,23 @@ python -m pip install -r amcap_agent/requirements.txt
 Copy-Item .env.example .env
 ```
 
+> [!NOTE]
+> If `pip install -e .` fails or you prefer not to install the package, you can run any `amcap` CLI command via `python -m capability_system.cap_cli <command>` from the repository root.
+
 Open `.env` and set `GROQ_API_KEY` to your own key. Keep `.env` private; do not
 commit real keys. The project `.gitignore` excludes local environment files.
 
-Install the frontend dependencies and its local configuration:
+### 2. Frontend dependencies
 
+**Linux / macOS (bash):**
+```bash
+cd web
+cp .env.example .env
+npm install
+cd ..
+```
+
+**Windows (PowerShell):**
 ```powershell
 Set-Location web
 Copy-Item .env.example .env
@@ -83,28 +119,37 @@ Start each service in a separate terminal from the repository root. Activate
 
 **1. Registry**
 
-```powershell
+```bash
 python -m capability_system serve
 ```
 
 The default registry database and archive storage are created under
-`registry-data/`.
+`registry-data/`. To expose it on a VPS or LAN, bind to all interfaces:
+
+```bash
+python -m capability_system serve --host 0.0.0.0 --port 8765
+```
 
 **2. Agent API**
 
-```powershell
+```bash
 python -m amcap_agent.agent_api
 ```
 
-This requires `GROQ_API_KEY` in the root `.env`. It binds to loopback by
-default.
+This requires `GROQ_API_KEY` in the root `.env`. It binds to `127.0.0.1:8001` by
+default (configurable via `CAP_AGENT_HOST` and `CAP_AGENT_PORT`).
 
 **3. Web Studio**
 
-```powershell
-Set-Location web
+```bash
+cd web
 npm run dev
 ```
+
+For remote/VPS access, pass `--host 0.0.0.0` (`npm run dev -- --host 0.0.0.0`),
+set `VITE_REGISTRY_URL` and `VITE_AGENT_URL` in `web/.env` to your server's IP
+or domain, and set `CAP_CORS_ORIGINS` on the backend. See the
+[VPS deployment guide](docs/vps-deployment.md) for full details.
 
 Open [http://127.0.0.1:5173](http://127.0.0.1:5173). Register or log in as a
 publisher. Browse is public; authoring, account, secrets, audit, and Playground
@@ -144,6 +189,14 @@ amcap search time
 amcap inspect interval-summary
 ```
 
+To seed a fresh registry with all included sample capabilities (`samples/`):
+
+```bash
+for dir in samples/*/; do
+  python -m capability_system.cap_cli publish "$dir"
+done
+```
+
 The CLI's full command list, including installs, upgrades, secrets, JSON output,
 and the lower-level `capability-system` CLI, is in the
 [CLI guide](docs/cap-cli-v1.md).
@@ -154,7 +207,12 @@ and the lower-level `capability-system` CLI, is in the
 | --- | --- | --- |
 | `GROQ_API_KEY` | unset | Agent API. Required to start the Agent API. |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | Groq model name. |
-| `CAP_REGISTRY_URL` | `http://127.0.0.1:8765` | Agent API. CLI can also use `--registry-url`. |
+| `CAP_REGISTRY_HOST` | `127.0.0.1` | Registry bind host (set to `0.0.0.0` for remote/VPS access). |
+| `CAP_REGISTRY_PORT` | `8765` | Registry bind port. |
+| `CAP_REGISTRY_DATABASE` | `registry-data/registry.sqlite3` | Path to the Registry SQLite database. |
+| `CAP_REGISTRY_STORAGE` | `registry-data` | Directory for Registry `.cap` archive storage. |
+| `CAP_REGISTRY_URL` | `http://127.0.0.1:8765` | Agent API & CLI target registry URL. CLI can also use `--registry-url`. |
+| `CAP_CORS_ORIGINS` | unset (`localhost` / `127.0.0.1` allowed) | Comma-separated list of extra allowed CORS origins (or `*`) for Registry and Agent API. |
 | `CAP_DATA_DIR` | `./.cap_data` | Shared local runtime and CLI data directory, relative to the project working directory. |
 | `CAP_USER_ID` | logged-in CLI username, otherwise unset | Optional default user for CLI install/list/uninstall/env commands. |
 | `CAP_AGENT_HOST` | `127.0.0.1` | Agent API bind host. |
