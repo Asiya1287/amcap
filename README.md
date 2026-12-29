@@ -196,6 +196,7 @@ Web Studio manually.
 - [Per-user runtime isolation](docs/runtime-isolation-v1.md)
 - [Discovery and local execution](docs/discovery-and-execution-v1.md)
 - [Local manager, MCP, and LangChain](docs/local-manager-v1.md)
+- [External agent integration guide](docs/external-agent-integration.md)
 - [CLI reference](docs/cap-cli-v1.md)
 - [Web Studio guide](docs/web-studio-v1.md)
 - [Runnable samples](samples/)

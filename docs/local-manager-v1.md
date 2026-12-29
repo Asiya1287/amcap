@@ -99,3 +99,5 @@ client to select conversational answers, skill instructions, or callable
 tools for a submitted task. The signed-in Studio publisher username is passed
 as `user_id`; task history and installations are scoped to that ID. The API
 and its configuration are described in the [Agent API guide](agent-api-v1.md).
+For a direct host-side integration example, see the
+[external agent integration guide](external-agent-integration.md).
