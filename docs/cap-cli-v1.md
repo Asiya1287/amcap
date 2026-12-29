@@ -1,4 +1,12 @@
-# `amcap` command v1
+# Command line tools
+
+This repository exposes two command line interfaces with different jobs. Use
+`amcap` for day-to-day author and operator workflows: publishing, discovery,
+per-user installation, secrets, and the local MCP endpoint. Use
+`python -m capability_system` for lower-level package/archive operations and
+running the registry or reference MCP process. The commands are not aliases.
+
+## `amcap` author and operator CLI
 
 Install this project to expose the `amcap` console command. Every management and
 inspection command supports `--json` for machine-readable output.
@@ -71,7 +79,6 @@ host-provided `SecretProtector` through the Python API.
 ```powershell
 amcap mcp serve --transport stdio --user agent-42
 amcap mcp status --user agent-42
-amcap studio serve --registry-url http://127.0.0.1:8765
 amcap doctor
 ```
 
@@ -79,6 +86,27 @@ The MCP server uses stdio JSON-RPC. `doctor` reports Python, data directory,
 executor, secret protector availability, and registry health without printing
 stored secrets or publisher tokens.
 
-`amcap studio serve` starts the local browser-based registry and authoring UI.
-See [the Web Studio guide](web-studio-v1.md) for its features and security
+The Web Studio is a separate Vite frontend. Start the registry and agent APIs,
+then run `cd web && npm install && npm run dev`; see
+[the Web Studio guide](web-studio-v1.md) for configuration and security
 boundaries.
+
+## `capability-system` lower-level CLI
+
+Run these commands from the repository root (or an installed environment that
+can import the package):
+
+```powershell
+python -m capability_system validate .\weather-lookup
+python -m capability_system pack .\weather-lookup .\weather-lookup.cap
+python -m capability_system unpack .\weather-lookup.cap .\weather-unpacked
+python -m capability_system serve --database registry-data\registry.sqlite3 --storage registry-data --host 127.0.0.1 --port 8765
+python -m capability_system mcp --root .cap_data --user agent-42 --mode manual
+```
+
+`validate` performs static package checks. `pack` validates and creates a safe
+`.cap` archive; `unpack` safely extracts one into a new directory. `serve`
+starts the HTTP registry service. `mcp` runs the local MCP server over stdio
+with the selected user and Auto or Manual mode. These commands expose the
+reference implementation primitives; they do not provide `amcap`'s publisher
+session, user defaults, or operator-friendly command flow.

@@ -33,6 +33,128 @@ def test_env_parse_errors_do_not_echo_secret_values() -> None:
     assert hidden_value not in str(raised.value)
 
 
+def test_cli_json_and_error_contracts_are_consistent(tmp_path: Path, monkeypatch, capsys) -> None:
+    """Exercise management command JSON envelopes, auth failures, and common bad inputs."""
+    import pytest
+
+    monkeypatch.chdir(tmp_path)
+    data_dir = tmp_path / "operator-data"
+    monkeypatch.setenv("CAP_USER_ID", "cli-user")
+    monkeypatch.setattr(
+        cap_cli,
+        "CapabilityRuntime",
+        lambda path: __import__("capability_system").CapabilityRuntime(
+            path, secret_protector=IdentityProtector()
+        ),
+    )
+
+    # Authenticated registry actions must fail with a JSON error, never a traceback
+    # or an interactive prompt, when there is no saved publisher session.
+    assert invoke(monkeypatch, ["init", "auth fixture", "--dir", str(tmp_path / "auth-fixture"), "--json"]) == 0
+    capsys.readouterr()
+    auth_cases = [
+        ["publish", str(tmp_path / "auth-fixture"), "--data-dir", str(data_dir), "--json"],
+        ["whoami", "--data-dir", str(data_dir), "--json"],
+    ]
+    for argv in auth_cases:
+        assert invoke(monkeypatch, argv) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert isinstance(payload.get("error"), str)
+        assert "login" in payload["error"].casefold()
+
+    # Registry outages are reported as machine-readable errors for discovery and
+    # install, while local commands remain usable without a registry connection.
+    unavailable = "http://127.0.0.1:1"
+    network_cases = [
+        ["search", "anything", "--registry-url", unavailable, "--data-dir", str(data_dir), "--json"],
+        ["inspect", "org.example.missing", "--registry-url", unavailable, "--data-dir", str(data_dir), "--json"],
+        ["install", "org.example.missing", "--user", "cli-user", "--registry-url", unavailable, "--data-dir", str(data_dir), "--json"],
+    ]
+    for argv in network_cases:
+        assert invoke(monkeypatch, argv) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert isinstance(payload.get("error"), str)
+        assert "registry" in payload["error"].casefold()
+
+    # Malformed values and mutually exclusive switches should return clean errors.
+    for assignment in ("NO_EQUALS", "=empty-key", "BAD KEY=value"):
+        assert invoke(
+            monkeypatch,
+            ["env", "set", assignment, "--user", "cli-user", "--data-dir", str(data_dir), "--json"],
+        ) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert isinstance(payload.get("error"), str)
+    with pytest.raises(SystemExit) as raised:
+        invoke(
+            monkeypatch,
+            ["install", "org.example.missing", "--user", "cli-user", "--yes", "--no-yes", "--json"],
+        )
+    assert raised.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+    # Windows drive and UNC-shaped inputs must be handled as ordinary invalid
+    # package paths, without escaping the JSON error contract or raising internally.
+    for windows_path in (r"Z:\amcap\missing-capability", r"\\server\share\missing-capability"):
+        assert invoke(monkeypatch, ["validate", windows_path, "--json"]) == 1
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["valid"] is False
+        assert isinstance(payload["issues"], list) and payload["issues"]
+
+
+def test_management_commands_emit_parseable_json_in_table(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    data_dir = tmp_path / "json-data"
+    monkeypatch.setenv("CAP_USER_ID", "json-user")
+    monkeypatch.setattr(cap_cli.getpass, "getpass", lambda _prompt="": "temporary-test-password")
+    monkeypatch.setattr(
+        cap_cli,
+        "CapabilityRuntime",
+        lambda path: __import__("capability_system").CapabilityRuntime(
+            path, secret_protector=IdentityProtector()
+        ),
+    )
+    package = tmp_path / "json-cap"
+    assert invoke(monkeypatch, ["init", "json cap", "--dir", str(package), "--json"]) == 0
+    json.loads(capsys.readouterr().out)
+
+    cases = [
+        (["validate", str(package), "--json"], 0),
+        (["test", str(package), "--json"], 0),
+        (["build", str(package), "--output", str(tmp_path / "json-cap.cap"), "--json"], 0),
+        (["list", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "set", "VALUE=private", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "list", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "delete", "VALUE", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "default-set", "org.example.json", "TOKEN=private", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "default-list", "org.example.json", "--data-dir", str(data_dir), "--json"], 0),
+        (["env", "default-delete", "org.example.json", "TOKEN", "--data-dir", str(data_dir), "--json"], 0),
+        (["mcp", "status", "--user", "json-user", "--data-dir", str(data_dir), "--json"], 0),
+        (["doctor", "--data-dir", str(data_dir), "--registry-url", "http://127.0.0.1:1", "--json"], 0),
+        (["uninstall", "org.example.missing", "--data-dir", str(data_dir), "--json"], 1),
+        (["register", "--username", "json-user", "--display-name", "JSON User", "--registry-url", "http://127.0.0.1:1", "--data-dir", str(data_dir), "--json"], 1),
+        (["login", "--username", "json-user", "--registry-url", "http://127.0.0.1:1", "--data-dir", str(data_dir), "--json"], 1),
+        (["logout", "--registry-url", "http://127.0.0.1:1", "--data-dir", str(data_dir), "--json"], 0),
+    ]
+    for argv, expected_code in cases:
+        assert invoke(monkeypatch, argv) == expected_code, argv
+        output = capsys.readouterr().out
+        parsed = json.loads(output)
+        assert isinstance(parsed, (dict, list)), argv
+        if expected_code:
+            assert isinstance(parsed, dict) and isinstance(parsed.get("error"), str), argv
+
+    # Invalid command values also keep a JSON error object and do not disclose
+    # the supplied secret value.
+    hidden = "table-secret-not-for-output"
+    assert invoke(
+        monkeypatch,
+        ["env", "set", hidden, "--data-dir", str(data_dir), "--json"],
+    ) == 1
+    output = capsys.readouterr().out
+    assert isinstance(json.loads(output).get("error"), str)
+    assert hidden not in output
+
+
 def test_cli_test_runs_plain_pytest_functions_without_pytest(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     assert invoke(monkeypatch, ["init", "CLI Fallback", "--json"]) == 0
