@@ -31,6 +31,7 @@ from amcap_agent.agent import (
     load_dotenv, plan_turn, registry_tool_catalog,
     repair_capability_plan, skill_security_findings,
 )
+from capability_system.structured import StructuredValueError, validate_tool_input
 
 
 MODEL_QUOTA_MESSAGE = "Our Model quota has been reached. Please try again later."
@@ -368,10 +369,27 @@ class AgentRuntime:
             else:
                 stage = "capability"
                 capability_id, tool_name = plan["capability_id"], plan["tool_name"]
+                candidate = next((item for item in catalog if item["id"] == capability_id), None)
+                tool = next((item for item in (candidate or {}).get("tools", [])
+                             if item.get("name") == tool_name), None)
+                if tool is None:
+                    raise CapabilityManagerError(
+                        "The selected tool is not available in the capability catalog.",
+                        code="tool_unavailable",
+                        recovery="Refresh the capability catalog and retry the task.",
+                    )
+                try:
+                    validate_tool_input(tool.get("input_schema") or {}, plan.get("args", {}))
+                except StructuredValueError as exc:
+                    raise CapabilityManagerError(
+                        f"The planned inputs for {tool_name} are invalid: {exc}",
+                        code="invalid_tool_input",
+                        recovery="Provide the missing or corrected inputs in your task and retry.",
+                    ) from exc
                 installed = any(item["id"] == capability_id for item in self.runtime.list_installed(user_id))
                 self._log(task_id, f"Decision: use {capability_id} · {tool_name}.")
                 self._log(task_id, "Capability is already installed." if installed else f"Installing {capability_id} and its declared dependencies.")
-                self._log(task_id, f"Running {tool_name} with the planned inputs.")
+                self._log(task_id, f"Executing {tool_name} with validated inputs.")
                 result = capability_acquire_and_execute(manager, self.runtime, user_id, capability_id, tool_name, plan.get("args", {}))
                 tool_output = result
                 try:

@@ -16,7 +16,7 @@ LOCAL_PACKAGES = ROOT / "packages"
 sys.path.insert(0, str(LOCAL_PACKAGES))
 
 from groq import Groq  # noqa: E402
-from capability_system import CapabilityManager, CapabilityRuntime, requested_permissions  # noqa: E402
+from capability_system import CapabilityManager, CapabilityManagerError, CapabilityRuntime, requested_permissions  # noqa: E402
 from capability_system.runtime import _user_key  # noqa: E402
 
 
@@ -45,17 +45,29 @@ def load_dotenv(path: Path) -> None:
 
 def registry_tool_catalog(manager: CapabilityManager, runtime: CapabilityRuntime, user_id: str, prompt: str) -> list[dict[str, Any]]:
     """Describe installed tools and skills and matching registry capabilities."""
-    candidates = manager.discover(prompt, limit=8)["items"]
+    discovery = manager.discover(prompt[:200], limit=8)
+    candidates = discovery["items"]
+    registry_error = discovery.get("registry_error")
     if not candidates:
         stop_words = {"a", "an", "and", "are", "as", "at", "be", "can", "do", "for", "from", "how", "i", "in", "is", "it", "make", "me", "my", "of", "on", "please", "the", "this", "to", "use", "with", "write"}
         keywords = [word for word in re.findall(r"[a-z0-9][a-z0-9_-]*", prompt.casefold()) if len(word) > 2 and word not in stop_words]
         merged: dict[str, dict[str, Any]] = {}
         for keyword in sorted(set(keywords), key=lambda word: (-len(word), word))[:6]:
-            for item in manager.discover(keyword, limit=8)["items"]:
+            matches = (
+                manager.discovery.discover(user_id, keyword, include_registry=False, limit=8)
+                if registry_error else manager.discover(keyword, limit=8)
+            )
+            for item in matches["items"]:
                 merged.setdefault(item["id"], item)
             if len(merged) >= 8:
                 break
         candidates = list(merged.values())[:8]
+    if not candidates and registry_error:
+        raise CapabilityManagerError(
+            "The registry is unavailable and no matching installed capability was found.",
+            code="registry_unavailable",
+            recovery="Check CAP_REGISTRY_URL and the registry service, then retry.",
+        )
     installed = {item["id"]: item for item in runtime.list_installed(user_id)}
     catalog: list[dict[str, Any]] = []
     for candidate in candidates:
