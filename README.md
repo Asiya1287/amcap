@@ -18,6 +18,27 @@ a Groq-backed Agent API, and the browser-based Web Studio.
 | Web Studio | `http://127.0.0.1:5173` | Browser UI for the catalog, authoring, secrets, audit, and Agent Playground. |
 | `amcap` CLI | terminal | Author, publish, search, install, upgrade, and manage per-user settings. |
 
+## Features and practical use cases
+
+AMCAP lets teams package an agent capability once, publish immutable versions,
+and make those packages available to different agent hosts. The package format
+does not depend on a particular model framework.
+
+| Feature | Purpose and benefit | Useful when |
+| --- | --- | --- |
+| Capability packages | Bundle agent instructions, structured tool schemas, Python dependencies, permission requests, and end-user requirements in one versioned package. | You want an agent to gain a focused skill, such as planning a project, or a callable tool, such as creating a report. |
+| Registry | Search and inspect published capabilities, distribute verified archives, preserve immutable versions, and record publisher audit events. The registry stores packages but never executes them. | Developers need a shared place to discover and publish capabilities without binding the package format to one agent framework. |
+| Local runtime and manager | Install capabilities per user, check permissions on installs and upgrades, provision declared dependencies in per-capability environments, and execute installed tools offline. | An operator wants Auto Mode to acquire capabilities on demand, or Manual Mode to use only previously installed packages without registry access. |
+| Agent integrations | Use the Python API, MCP server, or optional LangChain/LangGraph adapter to connect a host agent. The local Agent API powers the Web Studio Playground and can apply Skills Only instructions as well as run tools. | You are adding reusable capabilities to an existing agent or letting a publisher try a new capability in the browser. |
+| Web Studio and `amcap` CLI | Author, validate, test, publish, search, inspect, install, upgrade, and manage secrets through a browser or terminal. Review registry audit activity in Web Studio. | Developers want a guided authoring workflow; operators want scripts and machine-readable `--json` output. |
+| Per-user secrets and permissions | Store encrypted user values and local encrypted fallback secrets; pass only declared and granted environment values to a capability. | Multiple users share a host but need separate installs, grants, and credentials for the same capability. |
+
+Studio's rule-based security findings at high or critical severity block its
+publish flow. These checks help catch risky patterns but do not prove that a
+capability is safe. The default subprocess executor sanitizes its environment
+and enforces a timeout; it does not enforce filesystem, network, or process
+permissions at the OS boundary.
+
 ## Requirements
 
 - Python 3.10 or newer.
