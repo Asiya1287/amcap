@@ -1,0 +1,98 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.email-read",
+  "name": "Read email",
+  "version": "1.0.1",
+  "description": "Read the text of an inbox message by its IMAP UID.",
+  "license": "MIT",
+  "tags": [
+    "integration",
+    "email-read"
+  ],
+  "skills": [
+    {
+      "name": "email-read",
+      "description": "Read the text of an inbox message by its IMAP UID.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "email_read",
+      "description": "Read the text of an inbox message by its IMAP UID.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": [
+        "imap.gmail.com"
+      ]
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": [
+        "AMCAP_MAIL_USER",
+        "AMCAP_MAIL_PASSWORD",
+        "AMCAP_IMAP_HOST",
+        "AMCAP_IMAP_PORT"
+      ]
+    }
+  },
+  "environment_defaults": {
+    "AMCAP_IMAP_HOST": "imap.gmail.com",
+    "AMCAP_IMAP_PORT": "993"
+  },
+  "end_user_requirements": [
+    {
+      "id": "amcap-mail-user",
+      "description": "Supply the credential in User secrets.",
+      "kind": "credential",
+      "required": true,
+      "env": "AMCAP_MAIL_USER"
+    },
+    {
+      "id": "amcap-mail-password",
+      "description": "Supply the credential in User secrets.",
+      "kind": "credential",
+      "required": true,
+      "env": "AMCAP_MAIL_PASSWORD"
+    },
+    {
+      "id": "amcap-imap-host",
+      "description": "Optional service setting with a package default.",
+      "kind": "configuration",
+      "required": false,
+      "env": "AMCAP_IMAP_HOST"
+    },
+    {
+      "id": "amcap-imap-port",
+      "description": "Optional service setting with a package default.",
+      "kind": "configuration",
+      "required": false,
+      "env": "AMCAP_IMAP_PORT"
+    }
+  ]
+}

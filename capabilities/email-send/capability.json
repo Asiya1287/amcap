@@ -1,0 +1,106 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.email-send",
+  "name": "Send email",
+  "version": "1.0.1",
+  "description": "Send an email to one recipient after the user confirms the recipient and content.",
+  "license": "MIT",
+  "tags": [
+    "integration",
+    "email-send"
+  ],
+  "skills": [
+    {
+      "name": "email-send",
+      "description": "Send an email to one recipient after the user confirms the recipient and content.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "email_send",
+      "description": "Send an email to one recipient after the user confirms the recipient and content.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": [
+        "smtp.gmail.com"
+      ]
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": [
+        "AMCAP_MAIL_USER",
+        "AMCAP_MAIL_PASSWORD",
+        "AMCAP_SMTP_HOST",
+        "AMCAP_SMTP_PORT"
+      ]
+    }
+  },
+  "environment_defaults": {
+    "AMCAP_SMTP_HOST": "smtp.gmail.com",
+    "AMCAP_SMTP_PORT": "465"
+  },
+  "end_user_requirements": [
+    {
+      "id": "amcap-mail-user",
+      "description": "Supply the credential in User secrets.",
+      "kind": "credential",
+      "required": true,
+      "env": "AMCAP_MAIL_USER"
+    },
+    {
+      "id": "amcap-mail-password",
+      "description": "Supply the credential in User secrets.",
+      "kind": "credential",
+      "required": true,
+      "env": "AMCAP_MAIL_PASSWORD"
+    },
+    {
+      "id": "amcap-smtp-host",
+      "description": "Optional service setting with a package default.",
+      "kind": "configuration",
+      "required": false,
+      "env": "AMCAP_SMTP_HOST"
+    },
+    {
+      "id": "amcap-smtp-port",
+      "description": "Optional service setting with a package default.",
+      "kind": "configuration",
+      "required": false,
+      "env": "AMCAP_SMTP_PORT"
+    }
+  ]
+}

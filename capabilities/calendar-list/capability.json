@@ -1,0 +1,88 @@
+{
+  "format_version": "1.0",
+  "id": "org.amcap.calendar-list",
+  "name": "List calendar events",
+  "version": "1.0.1",
+  "description": "List Google Calendar events in a specified time range.",
+  "license": "MIT",
+  "tags": [
+    "integration",
+    "calendar-list"
+  ],
+  "skills": [
+    {
+      "name": "calendar-list",
+      "description": "List Google Calendar events in a specified time range.",
+      "path": "skills/default/SKILL.md"
+    }
+  ],
+  "tools": [
+    {
+      "name": "calendar_list",
+      "description": "List Google Calendar events in a specified time range.",
+      "implementation": "src/tool.py:run",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "time_min": {
+            "type": "string"
+          },
+          "time_max": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time_min",
+          "time_max"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "runtime": {
+    "python": ">=3.10,<4",
+    "dependencies": []
+  },
+  "permissions": {
+    "filesystem": {
+      "read": [],
+      "write": []
+    },
+    "network": {
+      "connect": [
+        "www.googleapis.com"
+      ]
+    },
+    "process": {
+      "execute": []
+    },
+    "environment": {
+      "read": [
+        "AMCAP_CALENDAR_TOKEN",
+        "AMCAP_CALENDAR_URL"
+      ]
+    }
+  },
+  "environment_defaults": {
+    "AMCAP_CALENDAR_URL": "https://www.googleapis.com/calendar/v3"
+  },
+  "end_user_requirements": [
+    {
+      "id": "amcap-calendar-token",
+      "description": "Supply the credential in User secrets.",
+      "kind": "credential",
+      "required": true,
+      "env": "AMCAP_CALENDAR_TOKEN"
+    },
+    {
+      "id": "amcap-calendar-url",
+      "description": "Optional service setting with a package default.",
+      "kind": "configuration",
+      "required": false,
+      "env": "AMCAP_CALENDAR_URL"
+    }
+  ]
+}
