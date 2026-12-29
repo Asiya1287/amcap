@@ -2,6 +2,7 @@ import React from 'react';
 
 const categories = {
   missing_secrets: 'Missing secrets',
+  model_quota_reached: 'Model quota',
   runtime_policy_error: 'Capability policy',
   registry_unavailable: 'Registry connection',
   llm_failure: 'AI service',

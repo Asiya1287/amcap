@@ -123,6 +123,24 @@ test('missing secret failure shows exact env keys and opens User secrets in Play
   await expect(page.getByRole('heading', { name: 'Per-user secrets' })).toBeVisible();
 });
 
+test('model quota failure shows graceful quota message in Playground', async ({ page }) => {
+  await mockApis(page, { tasks: [{
+    id: 'quota-task', user_id: publisher.username, prompt: 'Summarize my notes',
+    status: 'failed', created_at: 1735689600, logs: [],
+    error_kind: 'model_quota_reached',
+    error: 'Our Model quota has been reached. Please try again later.',
+    retryable: true
+  }] });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Agent Playground' }).click();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'View logs & result' }).click();
+  const failure = page.getByRole('alert', { name: 'Task failure' });
+  await expect(failure).toContainText('Model quota');
+  await expect(failure).toContainText('Our Model quota has been reached. Please try again later.');
+  await expect(failure.getByRole('button', { name: 'Retry task' })).toBeEnabled();
+});
+
 test('inspection shows environment names and default status without values', async ({ page }) => {
   await mockApis(page, { items: [{ id: capabilityId, name: 'E2E Guide', latest_version: '0.1.0' }] });
   const configured = {

@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import re
 import sqlite3
 import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
-from collections.abc import Mapping
+from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,128 @@ from amcap_agent.agent import (
     load_dotenv, plan_turn, registry_tool_catalog,
     repair_capability_plan, skill_security_findings,
 )
+
+
+MODEL_QUOTA_MESSAGE = "Our Model quota has been reached. Please try again later."
+
+
+class ModelQuotaError(RuntimeError):
+    """Raised when all configured Groq API keys hit rate/quota limits."""
+
+
+def parse_groq_api_keys(env: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Parse GROQ_API_KEYS and GROQ_API_KEY into a deduplicated tuple of non-empty keys."""
+    source = os.environ if env is None else env
+    raw_multi = source.get("GROQ_API_KEYS", "")
+    raw_single = source.get("GROQ_API_KEY", "")
+    candidates = [
+        part.strip().strip("'\"")
+        for raw in (raw_multi, raw_single)
+        for part in re.split(r"[,;\r\n]+", raw)
+        if part.strip().strip("'\"")
+    ]
+    return tuple(dict.fromkeys(candidates))
+
+
+def is_rate_limit_error(exc: Exception) -> bool:
+    """Return True if *exc* represents a provider rate-limit or quota error."""
+    if getattr(exc, "status_code", None) == 429:
+        return True
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) == 429:
+        return True
+    kind = type(exc).__name__.lower()
+    if "ratelimit" in kind:
+        return True
+    hint = str(exc).lower()
+    return any(
+        token in hint
+        for token in ("rate limit", "rate_limit", "ratelimit", "too many requests", "quota", "429")
+    )
+
+
+class _ResilientCompletions:
+    def __init__(self, owner: "ResilientGroqClient") -> None:
+        self._owner = owner
+
+    def create(self, **kwargs: Any) -> Any:
+        return self._owner._create_completion(**kwargs)
+
+
+class _ResilientChatNamespace:
+    def __init__(self, owner: "ResilientGroqClient") -> None:
+        self.completions = _ResilientCompletions(owner)
+
+
+class ResilientGroqClient:
+    """Groq client wrapper with per-execution random key selection and rate-limit failover."""
+
+    def __init__(
+        self,
+        api_keys: Sequence[str],
+        *,
+        client_factory: Callable[[str], Any] | None = None,
+        base_backoff: float = 0.5,
+        max_backoff: float = 8.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        rng: random.Random | None = None,
+        _ordered_keys: tuple[str, ...] | None = None,
+    ) -> None:
+        cleaned = tuple(dict.fromkeys(k.strip() for k in api_keys if isinstance(k, str) and k.strip()))
+        if not cleaned:
+            raise ValueError("at least one Groq API key is required")
+        self._api_keys = cleaned
+        self._client_factory = client_factory or (lambda key: Groq(api_key=key))
+        self._base_backoff = max(0.0, float(base_backoff))
+        self._max_backoff = max(self._base_backoff, float(max_backoff))
+        self._sleep = sleep_fn
+        self._rng = rng or random.SystemRandom()
+        self._ordered_keys = _ordered_keys
+        self._clients: dict[str, Any] = {}
+        self._lock = threading.Lock()
+        self.chat = _ResilientChatNamespace(self)
+
+    def for_execution(self) -> "ResilientGroqClient":
+        """Return an execution-scoped client with a randomly selected starting key order."""
+        keys = list(self._api_keys)
+        self._rng.shuffle(keys)
+        return ResilientGroqClient(
+            self._api_keys,
+            client_factory=self._client_factory,
+            base_backoff=self._base_backoff,
+            max_backoff=self._max_backoff,
+            sleep_fn=self._sleep,
+            rng=self._rng,
+            _ordered_keys=tuple(keys),
+        )
+
+    def _get_client(self, key: str) -> Any:
+        with self._lock:
+            client = self._clients.get(key)
+            if client is None:
+                client = self._client_factory(key)
+                self._clients[key] = client
+            return client
+
+    def _create_completion(self, **kwargs: Any) -> Any:
+        keys = self._ordered_keys
+        if keys is None:
+            shuffled = list(self._api_keys)
+            self._rng.shuffle(shuffled)
+            keys = tuple(shuffled)
+        total = len(keys)
+        for attempt, key in enumerate(keys):
+            client = self._get_client(key)
+            try:
+                return client.chat.completions.create(**kwargs)
+            except Exception as exc:
+                if not is_rate_limit_error(exc):
+                    raise
+                if attempt < total - 1 and self._base_backoff > 0:
+                    delay = min(self._max_backoff, self._base_backoff * (2 ** attempt))
+                    jitter = self._rng.uniform(0.0, delay * 0.25)
+                    self._sleep(delay + jitter)
+        raise ModelQuotaError(MODEL_QUOTA_MESSAGE)
 
 
 def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, Any]:
@@ -70,6 +194,12 @@ def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, An
             "recovery": exc.recovery or "Review the capability configuration and retry the task.",
             "retryable": True,
         }
+    if isinstance(exc, ModelQuotaError):
+        return {
+            "error_kind": "model_quota_reached",
+            "error": MODEL_QUOTA_MESSAGE,
+            "retryable": True,
+        }
     kind = type(exc).__name__.lower()
     hint = str(exc).lower()
     if stage == "registry" or any(word in kind for word in ("urlerror", "httperror", "timeout", "connection")) or any(word in hint for word in ("registry", "connection refused", "name resolution", "timed out")):
@@ -85,12 +215,13 @@ def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, An
 
 @dataclass(frozen=True)
 class AgentSettings:
-    api_key: str
+    api_key: str = field(repr=False)
     data_dir: Path
     registry_url: str
     model: str
     host: str
     port: int
+    api_keys: tuple[str, ...] = field(default=(), repr=False)
 
 
 def settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
@@ -109,8 +240,10 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
         raise ValueError("CAP_AGENT_PORT must be an integer between 1 and 65535") from exc
     if not 1 <= port <= 65535:
         raise ValueError("CAP_AGENT_PORT must be an integer between 1 and 65535")
+    api_keys = parse_groq_api_keys(source)
     return AgentSettings(
-        api_key=source.get("GROQ_API_KEY", "").strip(),
+        api_key=api_keys[0] if api_keys else "",
+        api_keys=api_keys,
         data_dir=data_dir.resolve(),
         registry_url=registry_url,
         model=source.get("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b",
@@ -198,10 +331,11 @@ class AgentRuntime:
             catalog = registry_tool_catalog(manager, self.runtime, user_id, prompt)
             self._log(task_id, f"Found {len(catalog)} relevant capability candidate{'s' if len(catalog) != 1 else ''}.")
             stage = "llm"
-            plan = repair_capability_plan(plan_turn(self.client, self.model, history, catalog, "auto"), catalog, prompt)
+            client = self.client.for_execution() if hasattr(self.client, "for_execution") else self.client
+            plan = repair_capability_plan(plan_turn(client, self.model, history, catalog, "auto"), catalog, prompt)
             if not plan["needs_capability"]:
                 self._log(task_id, "Decision: no capability needed. Answering conversationally.")
-                result: Any = answer_conversationally(self.client, self.model, history)
+                result: Any = answer_conversationally(client, self.model, history)
             elif not plan.get("capability_id"):
                 self._log(task_id, "Decision: a capability is needed, but no matching registry capability was found.", "warning")
                 result = f"No registry capability matched. Check {self.registry_url} or publish a matching capability."
@@ -223,7 +357,7 @@ class AgentRuntime:
                     else:
                         self._log(task_id, f"Applying {skill_name} instructions to the request.")
                         stage = "llm"
-                        result = answer_with_skill(self.client, self.model, prompt, capability_id, skill_name, instructions)
+                        result = answer_with_skill(client, self.model, prompt, capability_id, skill_name, instructions)
                     with self.lock:
                         self.tasks[task_id]["tool_output"] = {"capability_id": capability_id, "skill_name": skill_name, "applied": not bool(unsafe_findings), "security_blocked": bool(unsafe_findings)}
                     if not unsafe_findings:
@@ -242,7 +376,7 @@ class AgentRuntime:
                 tool_output = result
                 try:
                     stage = "llm"
-                    result = format_capability_result(self.client, self.model, prompt, capability_id, tool_name, tool_output)
+                    result = format_capability_result(client, self.model, prompt, capability_id, tool_name, tool_output)
                 except Exception:
                     result = json.dumps(tool_output, ensure_ascii=False, indent=2, default=str) if not isinstance(tool_output, str) else tool_output
                 with self.lock:
@@ -255,7 +389,9 @@ class AgentRuntime:
             details = task_error_details(exc, stage)
             with self.lock:
                 self.tasks[task_id].update(status="failed", **details)
-            self._log(task_id, f"Task failed: {details['error']} {details['recovery']}", "error")
+            recovery = details.get("recovery")
+            log_text = f"Task failed: {details['error']} {recovery}" if recovery else f"Task failed: {details['error']}"
+            self._log(task_id, log_text, "error")
 
     def decide(self, request_id: str, decision: str, permissions: list[str] | None) -> dict[str, Any] | None:
         with self.condition:
@@ -401,9 +537,9 @@ def make_handler(service: AgentRuntime):
 def main() -> int:
     load_agent_environment()
     settings = settings_from_env()
-    if not settings.api_key:
-        print("Set GROQ_API_KEY in amcap_agent/.env before starting the Agent API.", file=sys.stderr); return 2
-    service = AgentRuntime(CapabilityRuntime(settings.data_dir / "runtime"), Groq(api_key=settings.api_key), settings.model, settings.registry_url)
+    if not settings.api_keys:
+        print("Set GROQ_API_KEYS or GROQ_API_KEY in amcap_agent/.env before starting the Agent API.", file=sys.stderr); return 2
+    service = AgentRuntime(CapabilityRuntime(settings.data_dir / "runtime"), ResilientGroqClient(settings.api_keys), settings.model, settings.registry_url)
     server = ThreadingHTTPServer((settings.host, settings.port), make_handler(service))
     print(f"AMCAP Agent API listening on http://{settings.host}:{settings.port}")
     try: server.serve_forever()
