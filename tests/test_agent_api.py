@@ -280,6 +280,9 @@ def test_agent_api_tasks_and_secret_names(tmp_path):
         assert "secret-value" not in json.dumps(task)
         assert any("no capability needed" in event["message"].lower() for event in task["logs"])
         assert task["logs"][-1]["level"] == "success"
+        restarted = AgentRuntime(runtime, FakeClient(), "test-model", "")
+        assert restarted.tasks[task_id]["result"] == task["result"]
+        assert restarted.tasks[task_id]["user_id"] == "dev"
         with urlopen(base + "/v1/tasks?user_id=someone-else") as response:
             assert json.loads(response.read())["items"] == []
         service.approvals["approval-http"] = {"id":"approval-http","user_id":"dev","permissions":["environment.read:API_KEY"],"status":"pending","decision":None}

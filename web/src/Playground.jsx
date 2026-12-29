@@ -44,7 +44,7 @@ export default function Playground({ publisher, onLogin }) {
     try { await Promise.all([refreshTasks(), refreshApprovals(), refreshInstalled()]); setError(''); } catch (e) { setError(e.message); }
   }, [userId, refreshTasks, refreshApprovals, refreshInstalled]);
   useEffect(() => {
-    setTasks([]); setApprovals([]); setInstalled([]); setError(''); setActiveTaskId('');
+    setTasks([]); setApprovals([]); setInstalled([]); setError(''); setActiveTaskId(''); setSelectedTask(null);
     if (!userId) return undefined;
     refresh(); const timer = setInterval(refresh, 1800); return () => clearInterval(timer);
   }, [userId, refresh]);
