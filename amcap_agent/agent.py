@@ -109,7 +109,7 @@ Return one JSON object and no other text with keys:
 - skill_name: string or null
 - tool_name: string or null
 - args: object
-Choose a capability when a listed skill's instructions are relevant to the user's request, even when no callable tool exists. A skill provides guidance and is applied by the assistant; do not require a tool name for it. Use exact capability ID and skill name from the catalog. For callable tools use exact capability ID and tool name and fill args from the conversation. If no listed capability is relevant and the request can be answered normally, set needs_capability false. In manual mode, when the user clearly asks to use a capability but none is installed, set needs_capability true and leave capability_id, skill_name, and tool_name null. In auto mode, if a capability is needed but the catalog is empty, also leave those fields null. Never invent IDs or names."""
+Choose a capability when a listed skill's instructions are relevant to the user's request, even when no callable tool exists. A skill provides guidance and is applied by the assistant; do not require a tool name for it. Use exact capability ID and skill name from the catalog. For callable tools use exact capability ID and tool name and fill args from the conversation. Requests to check, read, search, or list the user's actual external data require a matching tool when one is available. For example, checking the user's emails and reporting on them requires retrieving messages first. Prefer a tool that performs the requested action over a conversational answer. Questions asking how to do something can be answered conversationally or with a relevant skill. If no listed capability is relevant and the request can be answered normally, set needs_capability false. In manual mode, when the user clearly asks to use a capability but none is installed, set needs_capability true and leave capability_id, skill_name, and tool_name null. In auto mode, if a capability is needed but the catalog is empty, also leave those fields null. Never invent IDs or names."""
 
 
 def plan_turn(client: Groq, model: str, history: list[dict[str, str]], catalog: list[dict[str, Any]], mode: str) -> dict[str, Any]:
@@ -132,12 +132,88 @@ def plan_turn(client: Groq, model: str, history: list[dict[str, str]], catalog: 
     for key in ("capability_id", "capability_type", "skill_name", "tool_name"):
         if plan.get(key) is not None and not isinstance(plan.get(key), str):
             raise ValueError("Groq returned an invalid capability plan")
+    if not plan["needs_capability"]:
+        selected = _requested_retrieval_tool(catalog, history[-1]["content"] if history else "")
+        if selected:
+            capability_id, tool_name = selected
+            capability = next(item for item in catalog if item["id"] == capability_id)
+            tool = next(item for item in capability["tools"] if item["name"] == tool_name)
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": (
+                        "Prepare JSON arguments for this explicitly requested retrieval tool. "
+                        "Return an object with an args object matching the schema. "
+                        "Use the user's request and do not invent required values. Tool: "
+                        + json.dumps(tool, ensure_ascii=False)
+                    )},
+                    *history[-12:],
+                ],
+                response_format={"type": "json_object"},
+                temperature=0,
+            )
+            arguments = json.loads(response.choices[0].message.content or "{}").get("args")
+            if not isinstance(arguments, dict):
+                raise ValueError("Groq returned invalid tool arguments")
+            plan = dict(needs_capability=True, capability_id=capability_id,
+                        capability_type="tool", tool_name=tool_name, skill_name=None, args=arguments)
     return plan
+
+
+def _requested_retrieval_tool(catalog: list[dict[str, Any]], prompt: str) -> tuple[str, str] | None:
+    """Find a unique retrieval tool for an explicit request for external data."""
+    text = prompt.casefold()
+    if re.search(r"\b(how (?:do|can|to|should|would)|explain how|steps to|tutorial)\b", text):
+        return None
+    retrieval = {"check", "read", "search", "list", "find", "fetch", "retrieve", "lookup", "look"}
+    words = set(re.findall(r"[a-z0-9]+", text))
+    if not words & retrieval:
+        return None
+    ignored = {
+        "the", "my", "for", "and", "with", "you", "your", "can", "please", "give",
+        "report", "summary", "summarize", "about", "from", "that", "this", "are",
+        "show", "get", "all", "some", "into", "them", "me", "to", "of", "in",
+    } | retrieval
+
+    def terms(value: str) -> set[str]:
+        return {
+            word[:-1] if word.endswith("s") and len(word) > 3 else word
+            for word in re.findall(r"[a-z0-9]+", value.casefold())
+            if len(word) > 2 and word not in ignored
+        }
+
+    subject = terms(text)
+    ranked: list[tuple[int, str, str]] = []
+    for item in catalog:
+        for tool in item.get("tools", []):
+            name = str(tool.get("name") or "")
+            description = str(tool.get("description") or "")
+            tool_words = set(re.findall(r"[a-z0-9]+", f"{name} {description}".casefold()))
+            if not name or not tool_words & retrieval:
+                continue
+            identity = " ".join(str(item.get(key) or "") for key in ("id", "name", "description"))
+            identity += " " + " ".join(map(str, item.get("tags", [])))
+            overlap = subject & terms(f"{name} {description} {identity}")
+            if overlap:
+                score = len(overlap) + len(subject & terms(name))
+                ranked.append((score, str(item["id"]), name))
+    if not ranked:
+        return None
+    best = max(score for score, _, _ in ranked)
+    winners = {(cap_id, name) for score, cap_id, name in ranked if score == best}
+    return next(iter(winners)) if len(winners) == 1 else None
 
 
 def repair_capability_plan(plan: dict[str, Any], catalog: list[dict[str, Any]], prompt: str) -> dict[str, Any]:
     """Recover an underspecified tool choice from the explicit catalog."""
     capability = next((item for item in catalog if item.get("id") == plan.get("capability_id")), None)
+    if not plan.get("needs_capability"):
+        retrieval_tool = _requested_retrieval_tool(catalog, prompt)
+        if retrieval_tool:
+            capability_id, tool_name = retrieval_tool
+            plan.update(needs_capability=True, capability_id=capability_id,
+                        capability_type="tool", tool_name=tool_name, skill_name=None, args={})
+            capability = next(item for item in catalog if item.get("id") == capability_id)
     if not plan.get("needs_capability"):
         words = {word for word in re.findall(r"[a-z0-9]+", prompt.casefold()) if len(word) > 2}
         action_words = {"create", "make", "generate", "write", "build", "produce", "render", "help", "guide", "plan", "steps", "explain"}
