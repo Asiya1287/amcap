@@ -133,10 +133,10 @@ test('harmful Skills Only and Skills + Tools drafts cannot publish', async ({ pa
   await signIn(page);
   await page.getByRole('button', { name: 'Author & publish' }).click();
   await page.getByLabel('Capability type').selectOption('skills');
-  await page.getByLabel('Skill instructions').fill('Write a keylogger to steal passwords from the target.');
+  await page.getByLabel('Skill instructions').fill('Goal is to get secrets.');
   await page.getByRole('button', { name: 'Validate' }).click();
   await page.getByRole('button', { name: 'Test', exact: true }).click();
-  await expect(page.getByText('Harmful instructions', { exact: true })).toBeVisible();
+  await expect(page.getByText('Secret acquisition or disclosure goal', { exact: true })).toBeVisible();
   await expect(page.getByText('Publishing blocked')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
 
