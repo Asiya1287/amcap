@@ -303,6 +303,7 @@ class AgentRuntime:
             if task is not None:
                 task["logs"].append({"at": time.time(), "level": level, "message": message})
                 self._persist_task(task)
+        print(f"[{time.strftime('%H:%M:%S')}] [{level.upper()}] [{task_id[:8]}] {message}", flush=True)
 
     def _run(self, task_id: str, user_id: str, prompt: str, auto_approve: bool) -> None:
         stage = "registry"
@@ -548,7 +549,8 @@ def make_handler(service: AgentRuntime):
                     self._json(200 if result else 404, result or {"error":"pending approval not found"}); return
                 self._json(404,{"error":"not found"})
             except Exception as exc: self._json(400,{"error":str(exc)})
-        def log_message(self, *_args): pass
+        def log_message(self, format_string: str, *args: Any) -> None:
+            super().log_message(format_string, *args)
     return Handler
 
 

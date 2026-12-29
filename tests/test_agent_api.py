@@ -307,3 +307,12 @@ def test_permission_decisions_cannot_expand_requested_scopes(tmp_path):
     result = service.decide("approval-1", "approve", ["environment.read:API_KEY"])
     assert result["status"] == "approved"
     assert service.decide("approval-1", "reject", []) is None
+
+
+def test_agent_runtime_emits_logs_to_stdout(tmp_path, capsys):
+    service = AgentRuntime(CapabilityRuntime(tmp_path / "runtime", secret_protector=Protector()), FakeClient(), "test-model", "")
+    submitted = service.submit("dev", "Hello", False)
+    task_id = submitted["id"]
+    service._log(task_id, "Inspecting capabilities", "warning")
+    captured = capsys.readouterr()
+    assert f"[WARNING] [{task_id[:8]}] Inspecting capabilities" in captured.out
