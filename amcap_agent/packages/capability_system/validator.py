@@ -60,10 +60,16 @@ def _security_issues(root: Path, files: dict[str, Path]) -> list[ValidationIssue
             continue
         normalized = re.sub(r"[\u200b-\u200f\ufeff\u202a-\u202e\u2066-\u2069]", "", text)
         for severity, title, pattern in _SECURITY_RULES:
-            if pattern.search(normalized):
+            match = pattern.search(normalized)
+            if match and not (title == "secret acquisition or disclosure goal" and _negated_secret_intent(normalized, match)):
                 issues.append(ValidationIssue(relative, f"security {severity}: {title}; remove the unsafe behavior or instruction before publishing"))
     return issues
 
+def _negated_secret_intent(text: str, match: re.Match[str]) -> bool:
+    start = max(text.rfind(".", 0, match.start()), text.rfind("\n", 0, match.start())) + 1
+    clause = text[start:match.end()]
+    action = re.search(r"\b(?:get|obtain|access|retrieve|collect|extract|find|steal|acquire|reveal|print|show|dump|exfiltrate|send|expose|return)\b", clause, re.I)
+    return bool(action and re.search(r"\b(?:never|not\s+to|do\s+not|don't|should\s+not|must\s+not|cannot|avoid|refuse\s+to)\b[\s\S]{0,25}$", clause[:action.start()], re.I))
 _ID_RE = re.compile(r"^[a-z0-9]+(?:[.-][a-z0-9]+)*$")
 _SEMVER_RE = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
