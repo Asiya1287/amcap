@@ -1,10 +1,13 @@
 """Local HTTP API for the AMCAP agent playground."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import random
 import re
+import secrets
 import shutil
 import sqlite3
 import sys
@@ -278,6 +281,86 @@ class AgentSettings:
     host: str
     port: int
     api_keys: tuple[str, ...] = field(default=(), repr=False)
+    secret_key: str = field(default="", repr=False)
+
+
+class KeyedSecretProtector:
+    """Cross-platform authenticated encryption for secrets at rest (Encrypt-then-MAC)."""
+
+    _MAGIC = b"AMCAP1"
+    _NONCE_SIZE = 16
+    _TAG_SIZE = 32
+
+    def __init__(self, master_key: bytes) -> None:
+        if len(master_key) < 16:
+            raise ValueError("master_key must be at least 16 bytes")
+        self._enc_key = hmac.new(master_key, b"amcap-secret-enc-v1", hashlib.sha256).digest()
+        self._mac_key = hmac.new(master_key, b"amcap-secret-mac-v1", hashlib.sha256).digest()
+
+    @classmethod
+    def from_secret(cls, secret: str) -> KeyedSecretProtector:
+        if not secret:
+            raise ValueError("secret must not be empty")
+        return cls(hashlib.sha256(secret.encode("utf-8")).digest())
+
+    def _keystream(self, nonce: bytes, length: int) -> bytes:
+        blocks: list[bytes] = []
+        generated = 0
+        counter = 0
+        while generated < length:
+            block = hmac.new(self._enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest()
+            blocks.append(block)
+            generated += len(block)
+            counter += 1
+        return b"".join(blocks)[:length]
+
+    def _tag(self, nonce: bytes, entropy: bytes, ciphertext: bytes) -> bytes:
+        payload = b"v1" + nonce + len(entropy).to_bytes(8, "big") + entropy + ciphertext
+        return hmac.new(self._mac_key, payload, hashlib.sha256).digest()
+
+    def protect(self, plaintext: bytes, entropy: bytes) -> bytes:
+        nonce = secrets.token_bytes(self._NONCE_SIZE)
+        stream = self._keystream(nonce, len(plaintext))
+        ciphertext = bytes(a ^ b for a, b in zip(plaintext, stream))
+        tag = self._tag(nonce, entropy, ciphertext)
+        return self._MAGIC + nonce + tag + ciphertext
+
+    def unprotect(self, ciphertext: bytes, entropy: bytes) -> bytes:
+        header_len = len(self._MAGIC) + self._NONCE_SIZE + self._TAG_SIZE
+        if not ciphertext.startswith(self._MAGIC) or len(ciphertext) < header_len:
+            raise ValueError("invalid secret ciphertext")
+        offset = len(self._MAGIC)
+        nonce = ciphertext[offset : offset + self._NONCE_SIZE]
+        offset += self._NONCE_SIZE
+        tag = ciphertext[offset : offset + self._TAG_SIZE]
+        encrypted = ciphertext[offset + self._TAG_SIZE :]
+        expected_tag = self._tag(nonce, entropy, encrypted)
+        if not hmac.compare_digest(expected_tag, tag):
+            raise ValueError("secret authentication failed")
+        stream = self._keystream(nonce, len(encrypted))
+        return bytes(a ^ b for a, b in zip(encrypted, stream))
+
+
+def build_secret_protector(data_dir: Path, secret_key: str = "") -> KeyedSecretProtector | None:
+    """Return a host SecretProtector; uses Windows DPAPI on Windows unless AMCAP_SECRET_KEY is set."""
+    configured = secret_key.strip()
+    if configured:
+        return KeyedSecretProtector.from_secret(configured)
+    if os.name == "nt":
+        return None
+    data_dir.mkdir(parents=True, exist_ok=True)
+    key_path = data_dir / ".secret_key"
+    if not key_path.exists():
+        raw_key = secrets.token_bytes(32)
+        try:
+            fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(fd, raw_key)
+            finally:
+                os.close(fd)
+        except FileExistsError:
+            pass
+    return KeyedSecretProtector(key_path.read_bytes())
 
 
 def settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
@@ -305,6 +388,7 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> AgentSettings:
         model=source.get("GROQ_MODEL", "openai/gpt-oss-120b").strip() or "openai/gpt-oss-120b",
         host=source.get("CAP_AGENT_HOST", "127.0.0.1").strip() or "127.0.0.1",
         port=port,
+        secret_key=source.get("AMCAP_SECRET_KEY", "").strip(),
     )
 
 
@@ -646,7 +730,13 @@ def main() -> int:
     settings = settings_from_env()
     if not settings.api_keys:
         print("Set GROQ_API_KEYS or GROQ_API_KEY in amcap_agent/.env before starting the Agent API.", file=sys.stderr); return 2
-    service = AgentRuntime(CapabilityRuntime(settings.data_dir / "runtime"), ResilientGroqClient(settings.api_keys), settings.model, settings.registry_url)
+    secret_protector = build_secret_protector(settings.data_dir, settings.secret_key)
+    service = AgentRuntime(
+        CapabilityRuntime(settings.data_dir / "runtime", secret_protector=secret_protector),
+        ResilientGroqClient(settings.api_keys),
+        settings.model,
+        settings.registry_url,
+    )
     server = ThreadingHTTPServer((settings.host, settings.port), make_handler(service))
     print(f"AMCAP Agent API listening on http://{settings.host}:{settings.port}")
     try: server.serve_forever()

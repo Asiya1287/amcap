@@ -5,7 +5,15 @@ import zipfile
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from amcap_agent.agent_api import AgentRuntime, load_agent_environment, make_handler, settings_from_env, task_error_details
+from amcap_agent.agent_api import (
+    AgentRuntime,
+    KeyedSecretProtector,
+    build_secret_protector,
+    load_agent_environment,
+    make_handler,
+    settings_from_env,
+    task_error_details,
+)
 from amcap_agent.agent import ROOT, format_capability_result
 from capability_system import CapabilityRuntime, Registry, CapabilityManager, pack_package
 from capability_system.registry_http import RegistryHTTPServer
@@ -316,3 +324,85 @@ def test_agent_runtime_emits_logs_to_stdout(tmp_path, capsys):
     service._log(task_id, "Inspecting capabilities", "warning")
     captured = capsys.readouterr()
     assert f"[WARNING] [{task_id[:8]}] Inspecting capabilities" in captured.out
+
+
+def test_keyed_secret_protector_roundtrip_and_tamper_detection():
+    import pytest
+
+    protector = KeyedSecretProtector.from_secret("prod-master-secret")
+    entropy = b"user:alice:env:AMCAP_CALENDAR_TOKEN"
+    plaintext = "ya29.super-secret-token-✓".encode("utf-8")
+
+    first = protector.protect(plaintext, entropy)
+    second = protector.protect(plaintext, entropy)
+    assert first != second
+    assert plaintext not in first
+    assert protector.unprotect(first, entropy) == plaintext
+    assert protector.unprotect(second, entropy) == plaintext
+
+    with pytest.raises(ValueError, match="authentication failed"):
+        protector.unprotect(first, b"user:bob:env:AMCAP_CALENDAR_TOKEN")
+
+    tampered = bytearray(first)
+    tampered[-1] ^= 0xFF
+    with pytest.raises(ValueError, match="authentication failed"):
+        protector.unprotect(bytes(tampered), entropy)
+
+    wrong_key = KeyedSecretProtector.from_secret("other-secret")
+    with pytest.raises(ValueError, match="authentication failed"):
+        wrong_key.unprotect(first, entropy)
+
+
+def test_build_secret_protector_non_windows_and_http_secrets(tmp_path, monkeypatch):
+    import amcap_agent.agent_api as agent_api
+
+    assert settings_from_env({"AMCAP_SECRET_KEY": "  my-key  "}).secret_key == "my-key"
+    assert isinstance(build_secret_protector(tmp_path, "explicit-key"), KeyedSecretProtector)
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(agent_api.os, "name", "nt")
+        assert build_secret_protector(tmp_path) is None
+
+    data_dir = tmp_path / "prod_data"
+    with monkeypatch.context() as ctx:
+        ctx.setattr(agent_api.os, "name", "posix")
+        protector_a = build_secret_protector(data_dir)
+    assert isinstance(protector_a, KeyedSecretProtector)
+    assert (data_dir / ".secret_key").is_file()
+
+    runtime_a = CapabilityRuntime(data_dir / "runtime", secret_protector=protector_a)
+    service = AgentRuntime(runtime_a, FakeClient(), "test-model", "")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        req = Request(
+            base + "/v1/secrets",
+            data=json.dumps({"user_id": "alice", "name": "AMCAP_CALENDAR_TOKEN", "value": "tok-123"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req) as resp:
+            assert resp.status == 201
+            assert json.loads(resp.read())["stored"] is True
+
+        default_req = Request(
+            base + "/v1/default-secrets",
+            data=json.dumps({"capability_id": "org.amcap.calendar-list", "name": "AMCAP_CALENDAR_URL", "value": "http://127.0.0.1:9999"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(default_req) as resp:
+            assert resp.status == 201
+    finally:
+        server.shutdown(); server.server_close(); thread.join(timeout=2)
+
+    # Simulate restart on non-Windows: protector_b reloads .secret_key and decrypts stored secrets
+    with monkeypatch.context() as ctx:
+        ctx.setattr(agent_api.os, "name", "posix")
+        protector_b = build_secret_protector(data_dir)
+    runtime_b = CapabilityRuntime(data_dir / "runtime", secret_protector=protector_b)
+    assert runtime_b.list_user_environment("alice") == ["AMCAP_CALENDAR_TOKEN"]
+    import hashlib
+    assert runtime_b._read_secrets(hashlib.sha256(b"alice").hexdigest(), "org.amcap.calendar-list", {"AMCAP_CALENDAR_TOKEN"}) == {"AMCAP_CALENDAR_TOKEN": "tok-123"}
