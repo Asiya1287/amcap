@@ -126,3 +126,97 @@ def test_registry_failure_without_local_match_is_actionable():
         registry_tool_catalog(manager, SimpleNamespace(list_installed=lambda user: []), "dev", "Search email")
     assert failure.value.code == "registry_unavailable"
     assert "CAP_REGISTRY_URL" in failure.value.recovery
+
+
+def test_plan_turn_fills_missing_required_args_with_focused_pass():
+    catalog = [{
+        "id": "org.amcap.checklist",
+        "name": "Checklist builder",
+        "description": "Build a structured checklist from task names.",
+        "tools": [{
+            "name": "run",
+            "description": "Build a structured checklist from task names.",
+            "input_schema": {
+                "type": "object",
+                "properties": {"tasks": {"type": "array", "items": {"type": "string"}}},
+                "required": ["tasks"],
+            },
+        }],
+    }]
+    replies = iter([
+        '{"needs_capability":true,"capability_id":"org.amcap.checklist","capability_type":"tool","tool_name":"run","args":{}}',
+        '{"args":{"tasks":["Domain setup","SSL certificate"]}}',
+    ])
+
+    def complete(**kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=next(replies)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    plan = plan_turn(client, "test", [{"role": "user", "content": "Build a checklist: Domain setup, SSL certificate"}], catalog, "auto")
+    assert plan["args"] == {"tasks": ["Domain setup", "SSL certificate"]}
+
+
+def test_repair_capability_plan_sanitizes_filenames_and_breaks_ties():
+    catalog = [
+        {
+            "id": "org.amcap.csv-export",
+            "name": "CSV export",
+            "description": "Write tabular rows to a CSV file.",
+            "tags": ["csv-export"],
+            "tools": [{"name": "run", "input_schema": {"type": "object", "properties": {"filename": {"type": "string"}, "rows": {"type": "array"}}, "required": ["filename", "rows"]}}],
+        },
+        {
+            "id": "org.amcap.meeting-facilitation",
+            "name": "Meeting facilitation",
+            "description": "Prepare and summarize productive meetings.",
+            "tags": ["meeting-facilitation"],
+            "skills": [{"name": "meeting-facilitation", "description": "Prepare and summarize productive meetings."}],
+            "tools": [],
+        },
+        {
+            "id": "org.amcap.project-planning",
+            "name": "Project planning",
+            "description": "Prepare project milestones.",
+            "tags": ["project-planning"],
+            "skills": [{"name": "project-planning", "description": "Prepare project milestones."}],
+            "tools": [],
+        },
+    ]
+    csv_plan = repair_capability_plan(
+        {"needs_capability": True, "capability_id": "org.amcap.csv-export", "tool_name": "run", "args": {"filename": "outputs/q1_sales.csv", "rows": [["a", "b"]]}},
+        catalog,
+        "Export CSV",
+    )
+    assert csv_plan["args"]["filename"] == "q1_sales"
+
+    meeting_plan = repair_capability_plan(
+        {"needs_capability": True, "capability_id": None},
+        catalog,
+        "Prepare a 45-minute meeting agenda",
+    )
+    assert meeting_plan["capability_id"] == "org.amcap.meeting-facilitation"
+    assert meeting_plan["capability_type"] == "skill"
+
+
+def test_registry_tool_catalog_does_not_starve_short_keywords():
+    seen_queries = []
+    def discover(query, **kwargs):
+        seen_queries.append(query)
+        if query == "reading":
+            return {"items": [{"id": "org.amcap.reading-time", "name": "Reading time", "description": "Estimate reading time", "tags": ["reading-time"]}]}
+        return {"items": []}
+
+    manager = SimpleNamespace(
+        mode="manual",
+        discover=discover,
+        discovery=SimpleNamespace(discover=lambda *a, **kw: {"items": []}),
+    )
+    runtime = SimpleNamespace(list_installed=lambda user: [])
+    catalog = registry_tool_catalog(
+        manager,
+        runtime,
+        "dev",
+        "Estimate the reading time at 200 words per minute for this text: 'Software engineering architecture systematic application development.'",
+    )
+    assert "reading" in seen_queries
+    assert any(item["id"] == "org.amcap.reading-time" for item in catalog)

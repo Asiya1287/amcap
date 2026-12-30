@@ -26,6 +26,17 @@ def output_snapshot(runtime: Any, user_id: str, capability_id: str) -> dict[Path
                 files[path] = (stat.st_mtime_ns, stat.st_size)
             except OSError:
                 continue
+    if root.is_dir() and not root.is_symlink():
+        for path in root.iterdir():
+            try:
+                if path.name.startswith(".") or path.is_symlink() or not path.is_file():
+                    continue
+                if not path.resolve().is_relative_to(root.resolve()):
+                    continue
+                stat = path.stat()
+                files[path] = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                continue
     return files
 
 

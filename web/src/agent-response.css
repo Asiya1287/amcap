@@ -14,8 +14,12 @@
 .agent-response li + li { margin-top: .25rem; }
 .agent-response pre { overflow-x: auto; padding: .85rem; border-radius: 8px; background: #e7efea; }
 .agent-response code { font-size: .9em; background: #e7efea; border-radius: 4px; padding: .1em .3em; }
-.agent-response pre code { padding: 0; }
+.agent-response pre code { padding: 0; background: transparent; }
+.agent-response a { color: #16704d; text-decoration: underline; text-underline-offset: 2px; }
+.agent-response hr { border: 0; border-top: 1px solid #cdded4; margin: 1rem 0; }
 .agent-response blockquote { margin: .8rem 0; padding-left: 1rem; border-left: 3px solid #91bda7; }
-.agent-response table { display: block; overflow-x: auto; border-collapse: collapse; }
-.agent-response th, .agent-response td { padding: .4rem .7rem; border: 1px solid #cdded4; }
+.agent-response table { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; margin: .8rem 0; }
+.agent-response th, .agent-response td { padding: .45rem .75rem; border: 1px solid #cdded4; text-align: left; }
+.agent-response th { background: #e7efea; font-weight: 600; color: #173b2e; }
+.agent-response tr:nth-child(even) td { background: #f7fbf9; }
 .response-image-label { font-style: italic; color: #526b60; }

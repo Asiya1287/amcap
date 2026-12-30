@@ -3,6 +3,12 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import './agent-response.css';
 
+function unwrapMarkdownFence(text) {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```(?:markdown|md)\s*\n([\s\S]*?)\n```$/i);
+  return match ? match[1].trim() : text;
+}
+
 export default function AgentResponse({ value }) {
   if (value == null || value === '') return <div className="agent-response">No result returned.</div>;
   if (typeof value !== 'string') {
@@ -14,6 +20,6 @@ export default function AgentResponse({ value }) {
         ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
         : <code>{children}</code>,
       img: ({ alt }) => <span className="response-image-label">{alt || 'Generated image'}</span>,
-    }}>{value}</Markdown>
+    }}>{unwrapMarkdownFence(value)}</Markdown>
   </div>;
 }

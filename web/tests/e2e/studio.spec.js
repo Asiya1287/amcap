@@ -92,7 +92,11 @@ test('task failure shows recovery guidance in history', async ({ page }) => {
   const failure = page.getByRole('alert', { name: 'Task failure' });
   await expect(failure).toContainText('Capability execution');
   await expect(failure).toContainText('Review the capability configuration and retry.');
-  await expect(failure.getByRole('button', { name: 'Retry task' })).toBeEnabled();
+  const retryButton = failure.getByRole('button', { name: 'Retry task' });
+  await expect(retryButton).toBeEnabled();
+  await retryButton.click();
+  await expect(page.getByRole('dialog', { name: 'Run details' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('missing secret failure shows exact env keys and opens User secrets in Playground', async ({ page }) => {
@@ -268,4 +272,47 @@ test('mobile layout remains usable without horizontal page overflow', async ({ p
   await expect(page.getByLabel('Skill instructions')).toBeVisible();
   const dimensions = await page.evaluate(() => ({ viewport: window.innerWidth, document: document.documentElement.scrollWidth }));
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1);
+});
+
+test('completed task renders markdown response, activity logs, and artifact download button', async ({ page }) => {
+  const task = {
+    id: 'task-artifact-1',
+    user_id: publisher.username,
+    prompt: 'Export Q1 sales CSV',
+    status: 'completed',
+    result: '```markdown\n## Sales Summary\n\n| Month | Total |\n| --- | --- |\n| Jan | 120 |\n```',
+    logs: [
+      { at: 1_800_000_000, level: 'info', message: 'Decision: use org.amcap.csv-export · run.' },
+      { at: 1_800_000_001, level: 'info', message: '1 generated file(s) available for download.' },
+      { at: 1_800_000_002, level: 'success', message: 'Task completed.' },
+    ],
+    artifacts: [{ id: 'art-1', name: 'q1_sales.csv', size: 256 }],
+    created_at: 1_800_000_000,
+  };
+  await mockApis(page, { tasks: [task] });
+  await page.route('**/v1/tasks/task-artifact-1/artifacts/art-1*', route =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/csv',
+      headers: { 'Content-Disposition': 'attachment; filename="q1_sales.csv"' },
+      body: 'Month,Total\nJan,120\n',
+    }),
+  );
+  await signIn(page);
+  await page.getByRole('button', { name: 'Agent Playground' }).click();
+  await page.getByRole('tab', { name: /History/ }).click();
+  await page.getByRole('button', { name: 'View logs & result' }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Run details' });
+  await expect(dialog.getByText('Decision: use org.amcap.csv-export · run.')).toBeVisible();
+  await expect(dialog.getByText('1 generated file(s) available for download.')).toBeVisible();
+  await expect(dialog.locator('.agent-response h2')).toHaveText('Sales Summary');
+  await expect(dialog.locator('.agent-response table th')).toHaveText(['Month', 'Total']);
+  await expect(dialog.locator('.agent-response table td')).toHaveText(['Jan', '120']);
+  await expect(dialog.getByRole('region', { name: 'Generated files' })).toContainText('q1_sales.csv');
+
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('q1_sales.csv');
 });
