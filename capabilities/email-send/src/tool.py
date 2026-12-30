@@ -53,11 +53,23 @@ def run(to, subject, body):
     message = EmailMessage()
     message["From"], message["To"], message["Subject"] = user, to, subject
     message.set_content(body)
-    if host in ("127.0.0.1", "localhost"):
-        with smtplib.SMTP(host, port, timeout=30) as client:
-            client.send_message(message)
-    else:
-        with smtplib.SMTP_SSL(host, port, timeout=30) as client:
-            client.login(user, password)
-            client.send_message(message)
+    try:
+        if host in ("127.0.0.1", "localhost"):
+            with smtplib.SMTP(host, port, timeout=30) as client:
+                client.send_message(message)
+        elif port == 587:
+            with smtplib.SMTP(host, port, timeout=30) as client:
+                client.ehlo()
+                client.starttls()
+                client.ehlo()
+                client.login(user, password)
+                client.send_message(message)
+        else:
+            with smtplib.SMTP_SSL(host, port, timeout=30) as client:
+                client.login(user, password)
+                client.send_message(message)
+    except smtplib.SMTPServerDisconnected as exc:
+        raise RuntimeError(
+            "SMTP server closed the connection during login; verify AMCAP_MAIL_USER and your Google App Password in AMCAP_MAIL_PASSWORD (and that AMCAP_SMTP_PORT matches 465/587)."
+        ) from exc
     return {"sent":True, "to":to, "subject":subject}

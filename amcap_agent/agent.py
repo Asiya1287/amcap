@@ -151,7 +151,10 @@ def _extract_tool_args(client: Groq, model: str, history: list[dict[str, str]], 
         response_format={"type": "json_object"},
         temperature=0,
     )
-    arguments = json.loads(response.choices[0].message.content or "{}").get("args")
+    parsed = json.loads(response.choices[0].message.content or "{}")
+    if not isinstance(parsed, dict):
+        raise ValueError("Groq returned invalid tool arguments")
+    arguments = parsed.get("args") if "args" in parsed else parsed
     if not isinstance(arguments, dict):
         raise ValueError("Groq returned invalid tool arguments")
     return arguments
@@ -187,7 +190,8 @@ def plan_turn(client: Groq, model: str, history: list[dict[str, str]], catalog: 
             arguments = _extract_tool_args(client, model, history, tool, now_iso)
             plan = dict(needs_capability=True, capability_id=capability_id,
                         capability_type="tool", tool_name=tool_name, skill_name=None, args=arguments)
-    elif plan.get("capability_id"):
+    plan = repair_capability_plan(plan, catalog, history[-1]["content"] if history else "")
+    if plan.get("needs_capability") and plan.get("capability_id"):
         capability = next((item for item in catalog if item.get("id") == plan.get("capability_id")), None)
         if capability and capability.get("tools"):
             tool_name = plan.get("tool_name")
@@ -335,7 +339,9 @@ def repair_capability_plan(plan: dict[str, Any], catalog: list[dict[str, Any]], 
     title_match = re.search(r"\b(?:titled|called)\s+(.+?)(?:\s+(?:that|and|with|saying)\b|[.!?]|$)", prompt, re.IGNORECASE)
     subtitle_match = re.search(r"\bsubtitle\s+(?:to\s+)?(.+?)(?:[.!?]|$)", prompt, re.IGNORECASE)
     for key in required:
-        if key in args or not isinstance(props.get(key), dict) or props[key].get("type") != "string":
+        if key in args and args[key] not in (None, ""):
+            continue
+        if not isinstance(props.get(key), dict) or props[key].get("type") != "string":
             continue
         if key == "title":
             args[key] = title_match.group(1).strip() if title_match else capability_name
@@ -343,6 +349,18 @@ def repair_capability_plan(plan: dict[str, Any], catalog: list[dict[str, Any]], 
             args[key] = subtitle_match.group(1).strip() if subtitle_match else "Created by the AMCAP agent."
         elif key == "filename":
             args[key] = slug
+        elif key == "to":
+            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", prompt)
+            if email_match:
+                args[key] = email_match.group(0)
+        elif key == "subject":
+            subj_match = re.search(r"\bsubject\s*[:=-]?\s*(?:'([^']+)'|\"([^\"]+)\"|([^,\n]+?)(?=\s+\band\s+body\b|$))", prompt, re.IGNORECASE)
+            if subj_match:
+                args[key] = next(g for g in subj_match.groups() if g is not None).strip()
+        elif key == "body":
+            body_match = re.search(r"\bbody\s*[:=-]?\s*(?:'([^']+)'|\"([^\"]+)\"|(.+))$", prompt, re.IGNORECASE)
+            if body_match:
+                args[key] = next(g for g in body_match.groups() if g is not None).strip()
     if "filename" in props and isinstance(args.get("filename"), str):
         raw_name = args["filename"].rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
         raw_name = re.sub(r"\.(?:png|csv|md|docx|txt)$", "", raw_name, flags=re.IGNORECASE)

@@ -220,3 +220,55 @@ def test_registry_tool_catalog_does_not_starve_short_keywords():
     )
     assert "reading" in seen_queries
     assert any(item["id"] == "org.amcap.reading-time" for item in catalog)
+
+
+def test_email_send_recovers_args_when_planner_omits_capability_id_and_args():
+    catalog = [{
+        "id": "org.amcap.email-send",
+        "name": "Send email",
+        "description": "Send an email to one recipient after the user confirms the recipient and content.",
+        "tags": ["integration", "email-send"],
+        "tools": [{
+            "name": "email_send",
+            "description": "Send an email to one recipient.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["to", "subject", "body"],
+            },
+        }],
+    }]
+    prompt = "Send an email to sangaonkarasiya@gmail.com with subject-'Status Update' and body - 'The build succeeded.'"
+    replies = iter([
+        '{"needs_capability":true,"capability_id":null,"capability_type":"tool","tool_name":null,"args":{}}',
+        '{"args":{"to":"sangaonkarasiya@gmail.com","subject":"Status Update","body":"The build succeeded."}}',
+    ])
+
+    def complete(**kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=next(replies)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    plan = plan_turn(client, "test", [{"role": "user", "content": prompt}], catalog, "auto")
+    assert plan["capability_id"] == "org.amcap.email-send"
+    assert plan["tool_name"] == "email_send"
+    assert plan["args"] == {
+        "to": "sangaonkarasiya@gmail.com",
+        "subject": "Status Update",
+        "body": "The build succeeded.",
+    }
+
+    # Also verify deterministic fallback if args are still empty in repair_capability_plan
+    repaired = repair_capability_plan(
+        {"needs_capability": True, "capability_id": "org.amcap.email-send", "tool_name": "email_send", "args": {}},
+        catalog,
+        prompt,
+    )
+    assert repaired["args"] == {
+        "to": "sangaonkarasiya@gmail.com",
+        "subject": "Status Update",
+        "body": "The build succeeded.",
+    }

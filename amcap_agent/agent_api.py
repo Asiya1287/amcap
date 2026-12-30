@@ -198,10 +198,19 @@ def task_error_details(exc: Exception, stage: str = "execution") -> dict[str, An
                 "recovery": "Check the tool's input requirements and retry with valid values.",
                 "retryable": True,
             }
+        if "SMTPAuthenticationError" in exc.stderr or "IMAP4.error" in exc.stderr:
+            return {
+                "error_kind": "tool_execution_failed",
+                "error": "Email login failed during execution.",
+                "recovery": "Verify AMCAP_MAIL_USER and AMCAP_MAIL_PASSWORD in User secrets (for Gmail, use an App Password).",
+                "retryable": True,
+            }
+        last_line = next((line.strip() for line in reversed(exc.stderr.splitlines()) if line.strip()), "")
+        detail = f" ({last_line})" if last_line and len(last_line) <= 220 else ""
         return {
             "error_kind": "tool_execution_failed",
-            "error": "The capability tool failed during execution.",
-            "recovery": "Check the installed capability version and its dependencies. If it persists, review the Agent API process diagnostics with the operator.",
+            "error": f"The capability tool failed during execution{detail}.",
+            "recovery": "Check the installed capability version, User secrets, and dependencies, then retry.",
             "retryable": True,
         }
     if isinstance(exc, MissingSecretsError) or (

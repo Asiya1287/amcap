@@ -2,7 +2,7 @@
   "format_version": "1.0",
   "id": "org.amcap.email-send",
   "name": "Send email",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Send an email to one recipient after the user confirms the recipient and content.",
   "license": "MIT",
   "tags": [
