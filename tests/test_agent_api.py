@@ -406,3 +406,32 @@ def test_build_secret_protector_non_windows_and_http_secrets(tmp_path, monkeypat
     assert runtime_b.list_user_environment("alice") == ["AMCAP_CALENDAR_TOKEN"]
     import hashlib
     assert runtime_b._read_secrets(hashlib.sha256(b"alice").hexdigest(), "org.amcap.calendar-list", {"AMCAP_CALENDAR_TOKEN"}) == {"AMCAP_CALENDAR_TOKEN": "tok-123"}
+
+
+def test_sanitize_tool_output_strips_runtime_paths(tmp_path):
+    from capability_system.runtime import _user_key
+    from amcap_agent.artifacts import sanitize_tool_output
+
+    runtime = CapabilityRuntime(tmp_path / "runtime", secret_protector=Protector())
+    cap_id = "org.example.doc-report"
+    work_dir = runtime.users_dir / _user_key("alice") / "work" / cap_id
+    output_file = work_dir / "outputs" / "doc-report.docx"
+    sanitized = sanitize_tool_output(
+        runtime,
+        "alice",
+        cap_id,
+        {
+            "path": str(output_file),
+            "posix": output_file.as_posix(),
+            "work_dir": str(work_dir),
+            "nested": [f"Saved to {output_file.as_posix()}"],
+            "format": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        },
+    )
+    assert sanitized == {
+        "path": "outputs/doc-report.docx" if "/" in str(output_file) else "outputs\\doc-report.docx",
+        "posix": "outputs/doc-report.docx",
+        "work_dir": ".",
+        "nested": ["Saved to outputs/doc-report.docx"],
+        "format": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }

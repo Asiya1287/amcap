@@ -37,7 +37,7 @@ from amcap_agent.agent import (
 )
 from capability_system.structured import StructuredValueError, validate_tool_input
 from capability_system.subprocess_executor import ToolExecutionError
-from amcap_agent.artifacts import collect_outputs, output_snapshot
+from amcap_agent.artifacts import collect_outputs, output_snapshot, sanitize_tool_output
 
 
 MODEL_QUOTA_MESSAGE = "Our Model quota has been reached. Please try again later."
@@ -537,7 +537,7 @@ class AgentRuntime:
                     with self.lock:
                         self.tasks[task_id]["artifacts"] = artifacts
                     self._log(task_id, f"{len(artifacts)} generated file(s) available for download.")
-                tool_output = result
+                tool_output = sanitize_tool_output(self.runtime, user_id, capability_id, result)
                 try:
                     stage = "llm"
                     result = format_capability_result(client, self.model, prompt, capability_id, tool_name, tool_output)

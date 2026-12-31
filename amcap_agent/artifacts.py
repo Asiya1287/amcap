@@ -1,6 +1,7 @@
 """Collect generated task files for download from the Playground."""
 from __future__ import annotations
 
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -57,3 +58,67 @@ def collect_outputs(runtime: Any, user_id: str, capability_id: str, task_id: str
             continue
         artifacts.append({"id": artifact_id, "name": path.name, "size": signature[1]})
     return artifacts
+
+
+def _runtime_prefixes(runtime: Any, user_id: str, capability_id: str) -> list[str]:
+    """Return runtime directory prefixes ordered from most specific to least specific."""
+    bases: list[Path] = []
+    users_dir = getattr(runtime, "users_dir", None)
+    root_dir = getattr(runtime, "root_dir", None)
+    safe_cap = bool(capability_id) and not any(c in capability_id for c in "/\\") and capability_id not in {".", ".."}
+    if users_dir is not None:
+        users_path = Path(users_dir)
+        user_path = users_path / _user_key(user_id)
+        if safe_cap:
+            bases.append(user_path / "work" / capability_id)
+        bases.append(user_path)
+        bases.append(users_path)
+    if root_dir is not None:
+        bases.append(Path(root_dir))
+    prefixes: list[str] = []
+    seen: set[str] = set()
+    for base in bases:
+        candidates = [base]
+        try:
+            candidates.append(base.resolve())
+        except OSError:
+            pass
+        for candidate in candidates:
+            for text in (str(candidate), candidate.as_posix()):
+                cleaned = text.rstrip("/\\")
+                if cleaned and cleaned not in seen:
+                    seen.add(cleaned)
+                    prefixes.append(cleaned)
+    prefixes.sort(key=len, reverse=True)
+    return prefixes
+
+
+def _sanitize_text(text: str, prefixes: list[str]) -> str:
+    for prefix in prefixes:
+        escaped = re.escape(prefix)
+        text = re.sub(escaped + r"[/\\]+", "", text)
+        text = re.sub(escaped + r"(?=$|[\s\"',;:\)])", ".", text)
+    return text
+
+
+def sanitize_tool_output(runtime: Any, user_id: str, capability_id: str, value: Any) -> Any:
+    """Strip host/runtime directory prefixes from structured tool output."""
+    prefixes = _runtime_prefixes(runtime, user_id, capability_id)
+    if not prefixes:
+        return value
+
+    def _walk(item: Any) -> Any:
+        if isinstance(item, str):
+            return _sanitize_text(item, prefixes)
+        if isinstance(item, list):
+            return [_walk(entry) for entry in item]
+        if isinstance(item, tuple):
+            return [_walk(entry) for entry in item]
+        if isinstance(item, dict):
+            return {
+                (_sanitize_text(k, prefixes) if isinstance(k, str) else k): _walk(v)
+                for k, v in item.items()
+            }
+        return item
+
+    return _walk(value)
