@@ -2,15 +2,18 @@ import React, { useState } from 'react';
 import './guide.css';
 
 const examples = {
-  setup: `# Put amcap_client.py beside agent.py
+  setup: `# Folder layout:
+#   my-agent/
+#   ├── amcap_client.py   <-- downloaded module
+#   └── agent.py          <-- your agent script
 from amcap_client import AMCAPClient
 
 client = AMCAPClient(user_id="developer-1")`,
   manual: `from amcap_client import AMCAPClient
 
 client = AMCAPClient(user_id="developer-1", mode="manual")
-# Save the word-count archive locally before this step.
-client.install("org.amcap.word-count", archive="word-count.cap")
+# Place the downloaded .cap file beside agent.py (or pass its full path).
+client.install("org.amcap.word-count", archive="org.amcap.word-count-1.0.1.cap")
 print(client.list_installed())
 print(client.skills("org.amcap.word-count"))
 print(client.run("org.amcap.word-count", "run", {"text": "Hello world"}))`,
@@ -23,8 +26,8 @@ def approve_permissions(manifest):
     return tuple(scopes)
 
 client = AMCAPClient(user_id="developer-1", mode="auto", permission_approver=approve_permissions)
-print(client.discover("word count")["items"])
-print(client.run("org.amcap.word-count", "run", {"text": "Hello world"}))`,
+print(client.discover("budget total")["items"])
+print(client.run("org.amcap.budget-total", "run", {"prices": [120, 45.5, 19.5], "tax_rate": 0.1}))`,
   config: `from amcap_client import AMCAPClient
 
 client = AMCAPClient(
@@ -33,8 +36,12 @@ client = AMCAPClient(
     registry_url="REGISTRY_URL",
     data_dir=".cap_data",
 )`,
-  framework: `item = next(i for i in client.list_installed() if i["manifest"].get("tools"))
-tool = item["manifest"]["tools"][0]
+  framework: `from amcap_client import AMCAPClient
+
+client = AMCAPClient(user_id="developer-1", mode="auto")
+tool = client.inspect("org.amcap.budget-total")["manifest"]["tools"][0]
+
+# 1. Pass this tool definition to your LLM (OpenAI / Groq)
 definition = {
     "type": "function",
     "function": {
@@ -43,9 +50,25 @@ definition = {
         "parameters": tool["input_schema"],
     },
 }
-# Dispatch a model's tool call after parsing its arguments.
+
+# 2. Call this when the LLM requests the tool
 def dispatch(arguments):
-    return client.run(item["id"], tool["name"], arguments)`,
+    return client.run("org.amcap.budget-total", tool["name"], arguments)
+
+# Test locally without an LLM:
+print(dispatch({"prices": [120, 45.5, 19.5], "tax_rate": 0.1}))
+
+# Example with an LLM (OpenAI / Groq compatible):
+# import json
+# from groq import Groq  # or: from openai import OpenAI
+# llm = Groq(api_key="YOUR_GROQ_API_KEY")  # or: OpenAI(api_key="YOUR_OPENAI_API_KEY")
+# messages = [{"role": "user", "content": "Calculate total for prices 120, 45.5, 19.5 with 10% tax"}]
+# reply = llm.chat.completions.create(model="openai/gpt-oss-120b", messages=messages, tools=[definition]).choices[0].message
+# if reply.tool_calls:
+#     call = reply.tool_calls[0]
+#     result = dispatch(json.loads(call.function.arguments))
+#     messages += [reply, {"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)}]
+#     print(llm.chat.completions.create(model="openai/gpt-oss-120b", messages=messages).choices[0].message.content)`,
 };
 
 function Code({ children }) {
@@ -91,9 +114,9 @@ export default function HowToUse({ registryUrl }) {
     <div className="guide-intro"><div><small className="eyebrow">DEVELOPER GUIDE</small><h2>How to Use AMCAP</h2><p>Connect your Python agent to the capability registry.</p></div><button type="button" onClick={download}>Download Module</button></div>
     {error && <p role="alert">{error}</p>}
     <div className="guide-sections">
-      <section><h3>1. Set up your project</h3><p>Download the module and place it beside your agent. It includes the AMCAP runtime and requires Python 3.10 or newer.</p><Code>{examples.setup}</Code></section>
-      <section><h3>2. Manual Mode</h3><p>Use local installations offline. Download <a href={`${registryUrl}/v1/capabilities/org.amcap.word-count/versions/1.0.1/download`} download="word-count.cap"><code>word-count.cap</code></a> before running this example.</p><Code>{examples.manual}</Code></section>
-      <section><h3>3. Auto Mode</h3><p>Discover capabilities and run a tool. The client installs the selected capability when needed. Pass a <code>permission_approver</code> callback returning approved scope strings when a capability requires permissions.</p><Code>{examples.auto}</Code></section>
+      <section><h3>1. Set up your project</h3><p>Click <strong>Download Module</strong> to save <code>amcap_client.py</code>, then move it into your project folder in the same directory as <code>agent.py</code> (and run Python 3.10+ from that folder). It bundles the full AMCAP runtime.</p><Code>{examples.setup}</Code></section>
+      <section><h3>2. Manual Mode</h3><p>Use local installations offline. Download <a href={`${registryUrl}/v1/capabilities/org.amcap.word-count/versions/1.0.1/download`} download="org.amcap.word-count-1.0.1.cap"><code>org.amcap.word-count-1.0.1.cap</code></a> and place it beside <code>agent.py</code> (or pass its full path to <code>archive</code>).</p><Code>{examples.manual}</Code></section>
+      <section><h3>3. Auto Mode</h3><p>No manual <code>.cap</code> download needed: Auto Mode searches the registry and installs capabilities automatically on first run. If a capability requests extra permissions (such as <code>filesystem.write</code>), pass a <code>permission_approver</code> callback that returns the approved scope strings.</p><Code>{examples.auto}</Code></section>
       <section><h3>4. Configuration</h3><p>The download includes this Studio's registry URL. Set <code>CAP_REGISTRY_URL</code> or <code>CAP_DATA_DIR</code> (or pass <code>registry_url</code> / <code>data_dir</code>) to override defaults. Use a stable user ID and configure credentials in the Playground's User secrets store.</p><Code>{examples.config.replace('REGISTRY_URL', registryUrl)}</Code></section>
       <section><h3>5. Framework integration</h3><p>Provide the tool definition to an OpenAI or Groq tool calling loop. For LangChain, wrap the dispatch function as a tool. Add <code>client.skills(id)</code> to the agent's instructions.</p><Code>{examples.framework}</Code></section>
     </div>
