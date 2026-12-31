@@ -16,7 +16,13 @@ print(client.skills("org.amcap.word-count"))
 print(client.run("org.amcap.word-count", "run", {"text": "Hello world"}))`,
   auto: `from amcap_client import AMCAPClient
 
-client = AMCAPClient(user_id="developer-1", mode="auto")
+# Optional: approve requested scopes (e.g. filesystem.write:outputs/**)
+def approve_permissions(manifest):
+    perms = manifest.get("permissions", {})
+    scopes = [f"filesystem.write:{p}" for p in perms.get("filesystem", {}).get("write", [])]
+    return tuple(scopes)
+
+client = AMCAPClient(user_id="developer-1", mode="auto", permission_approver=approve_permissions)
 print(client.discover("word count")["items"])
 print(client.run("org.amcap.word-count", "run", {"text": "Hello world"}))`,
   config: `from amcap_client import AMCAPClient
@@ -27,7 +33,7 @@ client = AMCAPClient(
     registry_url="REGISTRY_URL",
     data_dir=".cap_data",
 )`,
-  framework: `item = client.list_installed()[0]
+  framework: `item = next(i for i in client.list_installed() if i["manifest"].get("tools"))
 tool = item["manifest"]["tools"][0]
 definition = {
     "type": "function",
@@ -86,9 +92,9 @@ export default function HowToUse({ registryUrl }) {
     {error && <p role="alert">{error}</p>}
     <div className="guide-sections">
       <section><h3>1. Set up your project</h3><p>Download the module and place it beside your agent. It includes the AMCAP runtime and requires Python 3.10 or newer.</p><Code>{examples.setup}</Code></section>
-      <section><h3>2. Manual Mode</h3><p>Use local installations offline. Obtain <code>word-count.cap</code> from <code>{registryUrl}/v1/capabilities/org.amcap.word-count/versions/1.0.1/download</code> before running this example.</p><Code>{examples.manual}</Code></section>
-      <section><h3>3. Auto Mode</h3><p>Discover capabilities and run a tool. The client installs the selected capability when needed. Supply a permission approval callback when a capability requires permissions.</p><Code>{examples.auto}</Code></section>
-      <section><h3>4. Configuration</h3><p>The download includes this Studio's registry URL. Set <code>CAP_REGISTRY_URL</code> or pass <code>registry_url</code> to override it. Use a stable user ID and configure credentials through the AMCAP user secret store.</p><Code>{examples.config.replace('REGISTRY_URL', registryUrl)}</Code></section>
+      <section><h3>2. Manual Mode</h3><p>Use local installations offline. Download <a href={`${registryUrl}/v1/capabilities/org.amcap.word-count/versions/1.0.1/download`} download="word-count.cap"><code>word-count.cap</code></a> before running this example.</p><Code>{examples.manual}</Code></section>
+      <section><h3>3. Auto Mode</h3><p>Discover capabilities and run a tool. The client installs the selected capability when needed. Pass a <code>permission_approver</code> callback returning approved scope strings when a capability requires permissions.</p><Code>{examples.auto}</Code></section>
+      <section><h3>4. Configuration</h3><p>The download includes this Studio's registry URL. Set <code>CAP_REGISTRY_URL</code> or <code>CAP_DATA_DIR</code> (or pass <code>registry_url</code> / <code>data_dir</code>) to override defaults. Use a stable user ID and configure credentials in the Playground's User secrets store.</p><Code>{examples.config.replace('REGISTRY_URL', registryUrl)}</Code></section>
       <section><h3>5. Framework integration</h3><p>Provide the tool definition to an OpenAI or Groq tool calling loop. For LangChain, wrap the dispatch function as a tool. Add <code>client.skills(id)</code> to the agent's instructions.</p><Code>{examples.framework}</Code></section>
     </div>
   </section>;
