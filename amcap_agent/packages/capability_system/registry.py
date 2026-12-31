@@ -208,7 +208,7 @@ class Registry:
         if not isinstance(username, str) or not _USERNAME_RE.fullmatch(username):
             raise RegistryError(400, "invalid_username", "username must be 3 to 64 ASCII letters, digits, dots, underscores, or hyphens")
         if not isinstance(password, str) or not 12 <= len(password) <= 1024:
-            raise RegistryError(400, "invalid_password", "password must be 12 to 1024 characters")
+            raise RegistryError(400, "invalid_password", "password must be at least 12 characters")
         try:
             if len(password.encode("utf-8")) > 4096:
                 raise RegistryError(400, "invalid_password", "password must be at most 4096 UTF-8 bytes")
